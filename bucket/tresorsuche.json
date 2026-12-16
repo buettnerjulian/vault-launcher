@@ -1,12 +1,12 @@
 {
-  "version": "1.0.1.1",
+  "version": "1.0.3.1",
   "description": "KeePass, Vaultwarden and SAP GUI launcher for Windows",
   "homepage": "https://github.com/buettnerjulian/vault-launcher",
   "license": "Proprietary",
   "architecture": {
     "64bit": {
-      "hash": "70b596cd24ce8c8c635085cb9b5a2a0749c58e81837cb7ae7aaaf10ba41765c3",
-      "url": "https://github.com/buettnerjulian/vault-launcher/releases/download/v1.0.1.1/Tresorsuche.zip"
+      "hash": "d7385ea156490cd6b93476c558213ea98485531aebc4cf3354348a5943fadf30",
+      "url": "https://github.com/buettnerjulian/vault-launcher/releases/download/v1.0.3.1/Tresorsuche.zip"
     }
   },
   "extract_dir": "Tresorsuche",
@@ -27,6 +27,7 @@
     "$run = \"HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\"",
     "$value = Get-ItemPropertyValue -Path $run -Name Tresorsuche -ErrorAction SilentlyContinue",
     "$root = Split-Path -Parent $dir",
-    "if ($value -and $value.Contains(\"$root\\\")) { Remove-ItemProperty -Path $run -Name Tresorsuche }"
+    "$scriptPath = Join-Path (Split-Path (Split-Path $root)) \"buckets\\vault-launcher\\Install.ps1\"",
+    "if ($value -and ($value.Contains(\"$root\\\") -or $value.Contains($scriptPath))) { Remove-ItemProperty -Path $run -Name Tresorsuche }"
   ]
 }
