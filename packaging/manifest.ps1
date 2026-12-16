@@ -18,10 +18,8 @@ $package = [ordered]@{
     }
     extract_to = 'runtime\vendor'
     pre_install = @(
-        '$archive = Join-Path $dir "VaultLauncher.zip"'
-        'gh release download "v$version" --repo buettnerjulian/vault-launcher --pattern VaultLauncher.zip --output $archive --clobber'
-        'if ($LASTEXITCODE) { throw "GitHub release unavailable. Check gh auth status and repository access." }'
-        ('if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne "' + (Get-FileHash -LiteralPath 'VaultLauncher.zip' -Algorithm SHA256).Hash + '") { throw "Vault Launcher checksum mismatch" }')
+        (Get-Content -Raw -LiteralPath "$PSScriptRoot/Download.ps1")
+        ('$archive = Get-VaultLauncherPackage $version "' + (Get-FileHash -LiteralPath 'VaultLauncher.zip' -Algorithm SHA256).Hash + '"')
         'Add-Type -AssemblyName System.IO.Compression.FileSystem'
         '[IO.Compression.ZipFile]::ExtractToDirectory($archive, $dir)'
         'Remove-Item -LiteralPath $archive'

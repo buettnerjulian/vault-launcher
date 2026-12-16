@@ -18,9 +18,11 @@ try {
     $info = Get-Item -LiteralPath "$current\scoop-manifest.json","$current\manifest.json" -ErrorAction SilentlyContinue | Select-Object -First 1
     $installed = Get-Content -Raw -LiteralPath $info.FullName | ConvertFrom-Json
     if ([version]$installed.version -lt [version]$target.version) {
-        # Verify access before Scoop starts replacing the installed version.
-        gh release view "v$($target.version)" --repo buettnerjulian/vault-launcher --json tagName
-        if ($LASTEXITCODE) { throw 'Private release unavailable' }
+        # Download and verify before Scoop unlinks the working installation.
+        . "$PSScriptRoot\Download.ps1"
+        $match = [regex]::Match(($target.pre_install -join " "), 'Get-VaultLauncherPackage \$version "([0-9a-fA-F]{64})"')
+        if (!$match.Success) { throw 'Missing release checksum' }
+        $null = Get-VaultLauncherPackage $target.version $match.Groups[1].Value
         scoop update vault-launcher
         if ($LASTEXITCODE) { throw 'Scoop update failed' }
     }
