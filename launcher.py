@@ -1,0 +1,580 @@
+import ctypes as c
+from ctypes.wintypes import MSG, HWND
+import os
+import hashlib
+from datetime import datetime
+from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
+
+from PySide6.QtCore import Qt, QTimer, QSettings, QEvent
+from PySide6.QtWidgets import (QApplication, QWidget, QLabel, QLineEdit, QPushButton,
+    QVBoxLayout, QHBoxLayout, QCheckBox, QFileDialog, QTreeWidget, QTreeWidgetItem,
+    QHeaderView, QStackedWidget)
+from PySide6.QtWidgets import QSystemTrayIcon, QMenu
+from PySide6.QtGui import QIcon, QPainter, QPixmap, QColor, QPen
+import windows_user
+import vault
+
+win = c.windll.user32
+wts = c.windll.wtsapi32
+pool = ThreadPoolExecutor(2)
+
+
+def initial_read(source, *args):
+    session = (vault.KeePassSession if source == "KeePass" else vault.bitwarden_session)(*args)
+    return session, session.read()
+
+
+def row(layout, *controls):
+    line = QHBoxLayout()
+    for control in controls:
+        line.addWidget(control)
+    layout.addLayout(line)
+
+
+def button(text, action):
+    b = QPushButton(text)
+    b.clicked.connect(action)
+    return b
+
+
+class Launcher(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Tresorsuche")
+        self.resize(740, 480)
+        self.settings = QSettings("Tresorsuche", "Launcher")
+        self.tray = None
+        self.manual = False
+        self.staged = {}
+        self.errors = []
+        self.items = []
+        self.pending = {}
+        self.sessions = {}
+        self.sync_errors = {}
+        self.history_keys = {}
+        self.last_success = {}
+        self.manual_sync = set()
+        self.force_after_check = False
+        self.timers = {}
+        for source, interval in (("KeePass", 3000), ("Vaultwarden", 60000)):
+            timer = QTimer(self, interval=interval, singleShot=True)
+            timer.timeout.connect(lambda name=source: self.sync(name))
+            self.timers[source] = timer
+        self.exiting = False
+        self.idle = QTimer(self, singleShot=True, interval=300000)
+        self.idle.timeout.connect(self.lock)
+        self.poll = QTimer(self, interval=100)
+        self.poll.timeout.connect(self.collect)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(22, 18, 22, 18)
+        title = QLabel("Tresorsuche")
+        title.setStyleSheet("font-size:23px;font-weight:600")
+        row(outer, title, QLabel("Strg + Alt + K"), button("Sperren", self.lock),
+            button("Beenden", self.exit_app))
+        self.pages = QStackedWidget()
+        outer.addWidget(self.pages)
+        setup, main = QWidget(), QWidget()
+        self.pages.addWidget(setup)
+        self.pages.addWidget(main)
+        form = QVBoxLayout(setup)
+        self.kp = QCheckBox("KeePass")
+        self.kp.setChecked(self.settings.value("kp", False, bool))
+        form.addWidget(self.kp)
+        self.db = self.pathfield(form, "db", "KeePass-Datenbank", "*.kdbx")
+        self.key = self.pathfield(form, "key", "Schlüsseldatei (optional)", "*")
+        self.kpass = QLineEdit(placeholderText="KeePass-Masterpasswort", echoMode=QLineEdit.Password)
+        form.addWidget(self.kpass)
+        self.bw = QCheckBox("Vaultwarden")
+        self.bw.setChecked(self.settings.value("bw", False, bool))
+        form.addWidget(self.bw)
+        self.bpass = QLineEdit(placeholderText="Vaultwarden-Masterpasswort", echoMode=QLineEdit.Password)
+        self.server = QLineEdit(self.settings.value("server", ""), placeholderText="https://vault.example.org")
+        self.email = QLineEdit(self.settings.value("email", ""), placeholderText="E-Mail")
+        for source in self.timers:
+            self.restore_history(source)
+        self.otp = QLineEdit(placeholderText="Authenticator-Code (optional)", echoMode=QLineEdit.Password)
+        row(form, self.server, self.email)
+        row(form, self.bpass, self.otp)
+        self.bw.toggled.connect(self.account_enabled)
+        self.account_enabled(self.bw.isChecked())
+        form.addWidget(QLabel("SAP GUI  ·  sapshcut.exe"))
+        self.sap = self.pathfield(form, "sap", "SAP-Programm auswählen", "sapshcut.exe")
+        if not self.sap.text():
+            for env in ("ProgramFiles", "ProgramFiles(x86)"):
+                path = Path(os.getenv(env, "")) / "SAP/FrontEnd/SAPgui/sapshcut.exe"
+                if path.is_file():
+                    self.sap.setText(str(path))
+                    break
+        self.pw = QCheckBox("SAP-Passwort übergeben (in der Prozessbefehlszeile sichtbar)")
+        self.pw.setChecked(self.settings.value("pw", False, bool))
+        form.addWidget(self.pw)
+        self.autostart = QCheckBox("Mit Windows starten")
+        self.autostart.setChecked(self.settings.value("autostart", True, bool))
+        self.autostart.toggled.connect(self.update_startup)
+        self.auto = QCheckBox("Passwörter für Windows-Anmeldung speichern und automatisch entsperren")
+        self.auto.setChecked(self.settings.value("auto", True, bool))
+        self.auto.toggled.connect(self.remember_changed)
+        form.addWidget(self.autostart)
+        form.addWidget(self.auto)
+        self.unlock = button("Speichern und entsperren", self.load)
+        form.addWidget(self.unlock)
+        for edit in (self.bpass, self.kpass, self.otp):
+            edit.returnPressed.connect(self.unlock.click)
+        content = QVBoxLayout(main)
+        self.query = QLineEdit(placeholderText="Titel, Benutzer, Domain oder SAP-System suchen …")
+        self.query.setStyleSheet("font-size:18px;padding:10px")
+        self.query.textChanged.connect(self.refresh)
+        self.query.returnPressed.connect(self.open_item)
+        self.query.installEventFilter(self)
+        content.addWidget(self.query)
+        self.table = QTreeWidget()
+        self.table.setHeaderLabels(["Eintrag", "Benutzer", "Ziel", "Quelle"])
+        self.table.setRootIsDecorated(False)
+        self.table.header().setSectionResizeMode(QHeaderView.Stretch)
+        self.table.itemActivated.connect(self.open_item)
+        content.addWidget(self.table)
+        content.addWidget(QLabel("↑ ↓  Auswählen     ↵  Öffnen     Esc  Ausblenden     •     Sperren über das Tray-Menü"))
+        self.status = QLabel()
+        self.status.setWordWrap(True)
+        outer.addWidget(self.status)
+        self.handle = HWND(int(self.winId()))
+        self.hot = win.RegisterHotKey(self.handle, 1, 0x4003, ord("K"))
+        self.watch = wts.WTSRegisterSessionNotification(self.handle, 0)
+        if not self.hot:
+            title.setText("Strg + Alt + K belegt")
+        if not self.watch:
+            self.status.setText("Windows-Sitzungssperre nicht verfügbar. Bitte manuell sperren.")
+
+    def update_startup(self, enabled):
+        try:
+            windows_user.startup(enabled)
+            self.settings.setValue("autostart", enabled)
+        except OSError:
+            self.status.setText("Autostart konnte nicht geändert werden. Windows-Richtlinien und Pfadlänge prüfen.")
+
+    def remember_changed(self, enabled):
+        self.settings.setValue("auto", enabled)
+        if not enabled:
+            self.settings.remove("protected")
+            self.settings.sync()
+            self.status.setText("Gespeicherte Masterpasswörter entfernt.")
+
+    def start(self, background, event):
+        self.update_startup(self.autostart.isChecked())
+        pix = QPixmap(64, 64)
+        pix.fill(Qt.transparent)
+        paint = QPainter(pix)
+        paint.setRenderHint(QPainter.Antialiasing)
+        paint.setPen(Qt.NoPen)
+        paint.setBrush(QColor("#16334e"))
+        paint.drawRoundedRect(1, 1, 62, 62, 15, 15)
+        paint.setPen(QPen(QColor("#65dec4"), 6))
+        paint.drawRoundedRect(20, 10, 24, 34, 12, 12)
+        paint.setBrush(QColor("#65dec4"))
+        paint.drawRoundedRect(13, 28, 38, 24, 4, 4)
+        paint.setPen(Qt.NoPen)
+        paint.setBrush(QColor("#16334e"))
+        paint.drawEllipse(27, 34, 10, 12)
+        paint.end()
+        icon = QIcon(pix)
+        self.setWindowIcon(icon)
+        self.tray = QSystemTrayIcon(icon, self)
+        self.tray.setToolTip("Tresorsuche · Strg + Alt + K")
+        menu = QMenu(self)
+        menu.addAction("Öffnen", self.reveal)
+        self.sync_action = menu.addAction("Jetzt aktualisieren", self.sync_now)
+        menu.addSection("Zuletzt erfolgreich aktualisiert")
+        self.history_actions = {}
+        for source in self.timers:
+            action = menu.addAction(source)
+            action.setEnabled(False)
+            self.history_actions[source] = action
+        menu.addSeparator()
+        menu.aboutToShow.connect(self.update_menu)
+        self.update_menu()
+        menu.addAction("Einstellungen", self.configure)
+        menu.addAction("Sperren", self.lock)
+        menu.addSeparator()
+        menu.addAction("Beenden", self.exit_app)
+        self.tray.setContextMenu(menu)
+        self.tray.activated.connect(self.tray_click)
+        self.tray.show()
+        self.signal_timer = QTimer(self, interval=400)
+        self.signal_timer.timeout.connect(lambda: self.reveal() if
+            c.windll.kernel32.WaitForSingleObject(event, 0) == 0 else None)
+        self.signal_timer.start()
+        self.resume()
+        if not background or (not self.hot and not QSystemTrayIcon.isSystemTrayAvailable()):
+            self.reveal()
+
+    def update_menu(self):
+        if not self.tray:
+            return
+        self.sync_action.setEnabled(bool(self.sessions) and not self.manual_sync)
+        self.sync_action.setText("Aktualisierung läuft …" if self.manual_sync else "Jetzt aktualisieren")
+        for name, toggle in (("KeePass", self.kp), ("Vaultwarden", self.bw)):
+            value = self.last_success.get(name, "noch nie")
+            if not toggle.isChecked():
+                value = "deaktiviert"
+            elif name in self.pending:
+                value += " · lädt …"
+            elif name not in self.sessions:
+                value += " · gesperrt"
+            elif name in self.sync_errors:
+                value += " · Fehler"
+            self.history_actions[name].setText(f"{name}   {value}")
+
+    def restore_history(self, source):
+        if source == "KeePass":
+            identity = self.db.text() + "\0" + self.key.text()
+        else:
+            identity = self.server.text().strip().rstrip("/") + "\0" + self.email.text().strip().casefold()
+        context = source + "\0" + identity
+        history = "lastUpdate/" + hashlib.sha256(context.encode()).hexdigest()
+        self.history_keys[source] = history
+        self.last_success[source] = self.settings.value(history, "noch nie")
+        return context
+
+    def record_success(self, source):
+        stamp = datetime.now().astimezone().strftime("%d.%m.%Y %H:%M:%S")
+        self.last_success[source] = stamp
+        self.settings.setValue(self.history_keys[source], stamp)
+
+    def sync_now(self):
+        if not self.sessions or self.manual_sync:
+            return
+        self.manual_sync = set(self.sessions)
+        for source in self.sessions:
+            if source == "KeePass" and source in self.pending:
+                self.force_after_check = True
+            else:
+                self.sync(source, force=True)
+        self.update_menu()
+
+    def tray_click(self, reason):
+        if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
+            self.reveal()
+
+    def reveal(self):
+        self.showNormal()
+        self.raise_()
+        win.SetForegroundWindow(self.handle)
+        self.focus_input()
+
+    def configure(self):
+        self.clear_session()
+        if not self.manual and self.auto.isChecked():
+            self.status.setText("Passwortfelder leer lassen, um gespeicherte Passwörter zu verwenden.")
+        self.reveal()
+
+    def resume(self):
+        if not self.manual and self.auto.isChecked() and (self.kp.isChecked() or self.bw.isChecked()):
+            self.load(automatic=True)
+
+    def account_enabled(self, enabled):
+        for edit in (self.server, self.email, self.bpass, self.otp):
+            edit.setEnabled(enabled)
+
+    def pathfield(self, layout, key, hint, pattern):
+        edit = QLineEdit(self.settings.value(key, ""), placeholderText=hint)
+        def select():
+            name = QFileDialog.getOpenFileName(self, hint, "", pattern)[0]
+            if name:
+                edit.setText(name)
+                if key != "sap":
+                    self.kp.setChecked(True)
+        row(layout, edit, button("Auswählen", select))
+        return edit
+
+    def nativeEvent(self, kind, message):
+        msg = MSG.from_address(int(message))
+        if msg.message == 0x312:
+            self.reveal()
+            return True, 0
+        if msg.message == 0x2B1 and msg.wParam in (2, 4, 7):
+            self.clear_session()
+            self.hide()
+        elif msg.message == 0x2B1 and msg.wParam == 8:
+            self.resume()
+        return super().nativeEvent(kind, message)
+
+    def focus_input(self):
+        edit = self.query if self.pages.currentIndex() else (self.kpass if self.kp.isChecked() else self.bpass)
+        edit.setFocus()
+        edit.selectAll()
+
+    def exit_app(self):
+        self.exiting = True
+        if self.tray:
+            self.tray.hide()
+            QApplication.instance().quit()
+        self.close()
+
+    def closeEvent(self, event):
+        if (self.hot or self.tray) and not self.exiting:
+            event.ignore()
+            self.dismiss()
+        else:
+            self.lock()
+            if self.hot:
+                win.UnregisterHotKey(self.handle, 1)
+            if self.watch:
+                wts.WTSUnRegisterSessionNotification(self.handle)
+            event.accept()
+
+    def dismiss(self):
+        self.query.clear()
+        self.kpass.clear()
+        self.otp.clear()
+        self.bpass.clear()
+        if self.hot or self.tray:
+            self.hide()
+        else:
+            self.showMinimized()
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape:
+            self.dismiss()
+        else:
+            super().keyPressEvent(event)
+
+    def eventFilter(self, obj, event):
+        if obj is self.query and event.type() == QEvent.KeyPress and event.key() in (Qt.Key_Down, Qt.Key_Up):
+            index = self.table.indexOfTopLevelItem(self.table.currentItem())
+            index += 1 if event.key() == Qt.Key_Down else -1
+            if 0 <= index < self.table.topLevelItemCount():
+                self.table.setCurrentItem(self.table.topLevelItem(index))
+            if not self.auto.isChecked():
+                self.idle.start()
+            return True
+        return super().eventFilter(obj, event)
+
+    def lock(self):
+        self.manual = True
+        self.clear_session()
+        self.status.setText("Manuell gesperrt. Zum Entsperren Masterpasswort erneut eingeben.")
+
+    def clear_session(self):
+        self.manual_sync.clear()
+        self.force_after_check = False
+        self.staged.clear()
+        for timer in self.timers.values():
+            timer.stop()
+        self.sessions.clear()
+        self.sync_errors.clear()
+        for task in self.pending.values():
+            task.cancel()
+        self.pending.clear()
+        self.update_menu()
+        self.poll.stop()
+        self.idle.stop()
+        self.items.clear()
+        self.table.clear()
+        self.pages.setCurrentIndex(0)
+        self.pages.widget(0).setEnabled(True)
+        for edit in (self.query, self.kpass, self.bpass, self.otp):
+            edit.clear()
+        self.status.setText("Gesperrt")
+        self.focus_input()
+
+    def load(self, checked=False, *, automatic=False):
+        if self.pending or self.pages.currentIndex():
+            return
+        if not automatic:
+            for key in ("kp", "bw", "pw", "auto"):
+                self.settings.setValue(key, getattr(self, key).isChecked())
+            for key in ("db", "key", "sap", "server", "email"):
+                self.settings.setValue(key, getattr(self, key).text())
+        self.errors = []
+        self.staged.clear()
+        server, email = self.server.text().strip(), self.email.text().strip()
+        db, key = self.db.text(), self.key.text()
+        for source, toggle, edit in (
+            ("KeePass", self.kp, self.kpass),
+            ("Vaultwarden", self.bw, self.bpass)):
+            storage = "protected/" + source
+            if not toggle.isChecked():
+                if not automatic:
+                    self.settings.remove(storage)
+                continue
+            context = self.restore_history(source)
+            password = edit.text()
+            if self.auto.isChecked() and not password and not self.manual:
+                cached = self.settings.value(storage, "")
+                if cached:
+                    try:
+                        password = windows_user.transform(bytes.fromhex(cached), context, True).decode()
+                    except (ValueError, OSError):
+                        self.errors.append(source + " – Passwort erneut eingeben.")
+                        continue
+                elif automatic:
+                    self.errors.append(source + " – einmal manuell entsperren.")
+                    continue
+            if source == "Vaultwarden" and (not vault.valid_account(server, email) or not password):
+                self.errors.append("Vaultwarden – HTTPS-Adresse, E-Mail und Passwort prüfen.")
+                continue
+            if source == "KeePass" and (not db or (not password and not key)):
+                self.errors.append("KeePass – Datei und Passwort oder Schlüsseldatei angeben.")
+                continue
+            if self.auto.isChecked() and not automatic:
+                try:
+                    self.staged[source] = windows_user.transform(password.encode(), context).hex()
+                except OSError:
+                    self.errors.append(source + " – Passwort konnte nicht gespeichert werden.")
+            if source == "KeePass":
+                self.pending[source] = pool.submit(initial_read, source, db, key, password)
+            else:
+                self.pending[source] = pool.submit(initial_read, source, password, server, email, self.otp.text().strip())
+        for edit in (self.kpass, self.otp, self.bpass):
+            edit.clear()
+        if not self.pending:
+            self.status.setText(" ".join(self.errors) or "Bitte mindestens einen Tresor auswählen.")
+            return
+        self.pages.widget(0).setEnabled(False)
+        self.status.setText("Tresore werden geöffnet …")
+        self.poll.start()
+
+    def sync(self, source, *, force=False):
+        if source in self.sessions and source not in self.pending:
+            self.timers[source].stop()
+            options = {"force": True} if force and source == "KeePass" else {}
+            self.pending[source] = pool.submit(self.sessions[source].read, **options)
+            self.poll.start()
+
+    def collect(self):
+        ready = [source for source, f in self.pending.items() if f.done()]
+        if not ready:
+            return
+        first = not self.pages.currentIndex()
+        changed = False
+        manual_before = bool(self.manual_sync)
+        for source in ready:
+            future = self.pending.pop(source)
+            protected = self.staged.pop(source, None)
+            if source in self.sessions:
+                if source == "KeePass" and self.force_after_check:
+                    self.force_after_check = False
+                    self.sync(source, force=True)
+                else:
+                    self.manual_sync.discard(source)
+                    self.timers[source].start()
+                if future.exception():
+                    self.sync_errors[source] = source + " – Aktualisierung fehlgeschlagen, letzter Stand wird angezeigt."
+                    continue
+                self.sync_errors.pop(source, None)
+                updated = future.result()
+                if updated is not None:
+                    self.record_success(source)
+                if updated is not None and updated != [i for i in self.items if i.source == source]:
+                    self.items = [i for i in self.items if i.source != source] + updated
+                    changed = True
+                continue
+            if isinstance(future.exception(), vault.VaultError):
+                self.errors.append(str(future.exception()))
+            elif future.exception():
+                self.errors.append(source + " konnte nicht geladen werden.")
+            else:
+                self.manual = False
+                session, logins = future.result()
+                self.sessions[source] = session
+                self.record_success(source)
+                self.timers[source].start()
+                self.items.extend(logins)
+                changed = True
+                if protected:
+                    self.settings.setValue("protected/" + source, protected)
+                    self.settings.sync()
+                    if self.settings.status() != QSettings.NoError:
+                        self.errors.append("Windows-Einstellungen konnten nicht gespeichert werden.")
+        if not self.pending:
+            self.poll.stop()
+            self.pages.widget(0).setEnabled(True)
+        self.update_menu()
+        if manual_before and not self.manual_sync and self.tray:
+            report = [name + " · " + ("Fehler" if name in self.sync_errors else self.last_success[name])
+                      for name in self.sessions]
+            self.tray.showMessage("Tresorsuche", "\n".join(report))
+        summary = f"{len(self.items)} Einträge"
+        if self.pending:
+            summary += " · Lade " + ", ".join(self.pending)
+        self.status.setText(" · ".join([summary, *self.errors, *self.sync_errors.values()]))
+        if changed:
+            self.pages.setCurrentIndex(1)
+            self.refresh(preserve=not first)
+        if first:
+            self.focus_input()
+
+    def refresh(self, text="", *, preserve=False):
+        selected = self.table.currentItem() if preserve else None
+        previous = selected.login if selected is not None else None
+        self.table.clear()
+        if not self.pages.currentIndex():
+            return
+        if not preserve and not self.auto.isChecked():
+            self.idle.start()
+        current = None
+        for item in vault.search(self.items, self.query.text())[:100]:
+            line = QTreeWidgetItem([item.title, item.user, item.target, item.source])
+            line.login = item
+            self.table.addTopLevelItem(line)
+            if previous and item.source == previous.source and (
+                    (item.uid and item.uid == previous.uid) or item == previous):
+                current = line
+        if self.table.topLevelItemCount():
+            self.table.setCurrentItem(current or self.table.topLevelItem(0))
+
+    def open_item(self, *_):
+        line = self.table.currentItem()
+        if line is None:
+            return
+        try:
+            vault.launch(line.login, self.sap.text(), self.pw.isChecked())
+        except FileNotFoundError:
+            self.status.setText("sapshcut.exe fehlt. Über Sperren den Programmpfad prüfen.")
+        except (ValueError, OSError):
+            self.status.setText("Start fehlgeschlagen. Webadresse oder SAP-Zugangsdaten prüfen.")
+        else:
+            self.dismiss()
+
+
+if __name__ == "__main__":
+    app = QApplication([])
+    app.setStyle("Fusion")
+    app.setStyleSheet("""
+        QWidget {background:#121c2c;color:#edf4ff;font:10pt 'Segoe UI'}
+        QLineEdit,QTreeWidget,QHeaderView::section {background:#1d2b40;border:1px solid #34465f;
+            border-radius:5px;padding:6px;selection-background-color:#175c78}
+        QPushButton {background:#244262;border:0;border-radius:5px;padding:7px 12px}
+        QPushButton:hover {background:#315880}
+        QTreeWidget::item {padding:6px}
+        QTreeWidget::item:selected {background:#175c78;color:white}
+    """)
+    import sys
+    if sys.argv[1:] == ["--self-test"]:
+        import tempfile
+        from pykeepass import create_database
+        with tempfile.TemporaryDirectory() as folder:
+            filename = str(Path(folder) / "demo.kdbx")
+            db = create_database(filename, password="demo")
+            db.add_entry(db.root_group, "Test", "Demo", "Test", url="https://example.org")
+            db.save()
+            window = Launcher()
+            window.items = vault.keepass(filename, "", "demo")
+            window.pages.setCurrentIndex(1)
+            window.refresh()
+            if window.table.topLevelItemCount() != 1:
+                sys.exit(2)
+            if not vault.bw("--version", BITWARDENCLI_APPDATA_DIR=folder).strip():
+                sys.exit(3)
+            window.exit_app()
+        sys.exit(0)
+    background = "--tray" in sys.argv
+    event = windows_user.instance(background)
+    if event is None:
+        sys.exit(0)
+    app.setQuitOnLastWindowClosed(False)
+    window = Launcher()
+    window.unlock.setStyleSheet("background:#65dec4;color:#102334;font-weight:bold")
+    window.start(background, event)
+    app.exec()

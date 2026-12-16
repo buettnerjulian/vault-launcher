@@ -1,0 +1,185 @@
+import tempfile
+import unittest
+from unittest.mock import patch
+from pathlib import Path
+import launcher as ui
+import windows_user as user
+from vault import Login
+
+
+class Session(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = ui.QApplication.instance() or ui.QApplication([])
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.store = ui.QSettings(str(Path(temp.name) / "demo.ini"), ui.QSettings.IniFormat)
+        factory = patch("launcher.QSettings", return_value=self.store)
+        factory.start().NoError = self.store.Status.NoError
+        self.addCleanup(factory.stop)
+        startup = patch("windows_user.startup")
+        self.startup = startup.start()
+        self.addCleanup(startup.stop)
+        for name, factory, source in (("keepass", "KeePassSession", "KeePass"),
+                                      ("bitwarden", "bitwarden_session", "Vaultwarden")):
+            mock = patch("vault." + factory)
+            setattr(self, name, mock.start())
+            getattr(self, name).return_value.read.return_value = [Login(source, "Demo", "Test")]
+            self.addCleanup(mock.stop)
+        self.w = ui.Launcher()
+        self.addCleanup(self.w.exit_app)
+
+    def finish(self):
+        for f in self.w.pending.values():
+            f.exception(timeout=3)
+        self.w.collect()
+
+    def save(self, kp, bw):
+        w = self.w
+        w.kp.setChecked(kp)
+        w.bw.setChecked(bw)
+        w.db.setText("test.kdbx")
+        w.server.setText("https://vault.example.org")
+        w.email.setText("user@example.org")
+        w.kpass.setText("demo-kp")
+        w.bpass.setText("demo-bw")
+        w.otp.setText("123456")
+        w.unlock.click()
+        self.finish()
+
+    def test_keepass(self):
+        self.save(True, False)
+        w = self.w
+        self.assertNotIn("demo-kp", str(self.store.value("protected/KeePass")))
+        ui.win.SendMessageW(w.handle, 0x2B1, 7, 0)
+        self.assertFalse(w.items)
+        ui.win.SendMessageW(w.handle, 0x2B1, 8, 0)
+        self.finish()
+        self.assertEqual(len(w.items), 1)
+        self.keepass.assert_called_with("test.kdbx", "", "demo-kp")
+        self.bitwarden.assert_not_called()
+        w.lock()
+        w.resume()
+        self.assertFalse(w.pending)
+        w.auto.setChecked(False)
+        self.assertFalse(self.store.contains("protected/KeePass"))
+
+    def test_vaultwarden(self):
+        self.save(False, True)
+        window = ui.Launcher()
+        self.addCleanup(window.exit_app)
+        window.resume()
+        window.pending["Vaultwarden"].result(timeout=3)
+        window.collect()
+        self.bitwarden.assert_called_with("demo-bw", "https://vault.example.org", "user@example.org", "")
+        self.keepass.assert_not_called()
+        window.clear_session()
+        window.server.setText("https://other.example.org")
+        window.resume()
+        self.assertFalse(window.pending)
+
+    def test_both(self):
+        self.save(True, True)
+        self.assertEqual(len(self.w.items), 2)
+        self.assertFalse(self.w.idle.isActive())
+        self.w.clear_session()
+        self.bitwarden.side_effect = OSError()
+        self.w.resume()
+        self.finish()
+        self.assertEqual(len(self.w.items), 1)
+        self.assertIn("Vaultwarden", self.w.status.text())
+
+    def test_refresh(self):
+        self.save(True, True)
+        w = self.w
+        self.assertTrue(all(timer.isActive() for timer in w.timers.values()))
+        w.query.setText("test")
+        selected = w.table.currentItem().login
+        reader = self.bitwarden.return_value.read
+        reader.side_effect = OSError()
+        w.timers["Vaultwarden"].timeout.emit()
+        self.finish()
+        self.assertEqual(len(w.items), 2)
+        self.assertIn("fehlgeschlagen", w.status.text())
+        reader.side_effect = None
+        reader.return_value = [Login("Vaultwarden", "A", "Test"), Login("Vaultwarden", "Demo", "Test")]
+        w.timers["Vaultwarden"].timeout.emit()
+        self.finish()
+        self.assertEqual(w.query.text(), "test")
+        self.assertEqual(w.table.currentItem().login, selected)
+        self.assertEqual(w.table.topLevelItemCount(), 3)
+        self.assertNotIn("fehlgeschlagen", w.status.text())
+        reader.return_value = []
+        w.sync("Vaultwarden")
+        self.finish()
+        self.assertEqual([i.source for i in w.items], ["KeePass"])
+        w.sync("KeePass")
+        w.lock()
+        self.finish()
+        self.assertFalse(w.items)
+        self.assertFalse(w.sessions)
+        self.assertFalse(any(timer.isActive() for timer in w.timers.values()))
+
+    def test_no_idle_reset(self):
+        self.w.auto.setChecked(False)
+        self.save(True, False)
+        with patch.object(self.w.idle, "start") as reset:
+            self.keepass.return_value.read.return_value = []
+            self.w.sync("KeePass")
+            self.finish()
+            reset.assert_not_called()
+        self.assertFalse(self.w.items)
+
+    def test_tray(self):
+        with patch.object(ui.QSystemTrayIcon, "show"):
+            self.w.start(True, None)
+        self.startup.assert_called_once_with(True)
+        self.assertFalse(self.w.sync_action.isEnabled())
+        self.assertIn("deaktiviert", self.w.history_actions["KeePass"].text())
+        self.assertTrue(self.w.isHidden())
+        self.w.autostart.setChecked(False)
+        self.startup.assert_called_with(False)
+
+    def test_manual_update(self):
+        w = self.w
+        with patch.object(ui.QSystemTrayIcon, "show"):
+            w.start(True, None)
+        self.save(True, True)
+        previous = w.last_success.copy()
+        self.assertEqual(set(previous), {"KeePass", "Vaultwarden"})
+        self.assertTrue(w.sync_action.isEnabled())
+        self.bitwarden.return_value.read.side_effect = OSError()
+        with patch.object(ui.QSystemTrayIcon, "showMessage") as message, patch("launcher.datetime") as clock:
+            clock.now.return_value.astimezone.return_value.strftime.return_value = "01.01.2030 12:34:56"
+            w.sync_action.trigger()
+            self.assertFalse(w.sync_action.isEnabled())
+            self.finish()
+            message.assert_called_once()
+        self.keepass.return_value.read.assert_called_with(force=True)
+        self.assertIn("12:34:56", w.history_actions["KeePass"].text())
+        self.assertEqual(w.last_success["Vaultwarden"], previous["Vaultwarden"])
+        reopened = ui.Launcher()
+        self.addCleanup(reopened.exit_app)
+        self.assertEqual(w.last_success, reopened.last_success)
+        self.assertIn("Fehler", w.history_actions["Vaultwarden"].text())
+        self.assertTrue(w.sync_action.isEnabled())
+        w.lock()
+        self.assertFalse(w.sync_action.isEnabled())
+        self.assertIn("12:34:56", w.history_actions["KeePass"].text())
+
+    def test_manual_during_check(self):
+        w = self.w
+        self.save(True, False)
+        self.keepass.return_value.read.return_value = None
+        before = w.last_success.copy()
+        w.sync("KeePass")
+        w.sync_now()
+        self.finish()
+        self.assertEqual(before, w.last_success)
+        self.assertIn("KeePass", w.pending)
+        self.finish()
+        self.keepass.return_value.read.assert_called_with(force=True)
+        self.assertFalse(w.manual_sync)
+        self.bitwarden.assert_not_called()

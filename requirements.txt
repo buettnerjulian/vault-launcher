@@ -1,0 +1,14 @@
+argon2-cffi==25.1.0
+argon2-cffi-bindings==26.2.0
+cffi==2.1.1
+construct==2.10.70
+importlib_metadata==10.2.0
+lazy-importer==0.1.0
+lxml==6.2.1
+pycparser==3.12
+pycryptodomex==3.24.2
+pykeepass==4.2.0
+PyOTP==2.12.5
+PySide6_Essentials==6.12.1
+shiboken6==6.12.1
+zipp==4.1.2

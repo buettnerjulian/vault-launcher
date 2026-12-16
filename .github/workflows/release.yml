@@ -1,0 +1,60 @@
+name: Windows release
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['bucket/**', '**.md']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: windows-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && github.event.repository.private
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14.6'
+          architecture: x64
+      - name: Install dependencies
+        run: |
+          python -m venv .venv
+          .\.venv\Scripts\python.exe -m pip install --only-binary=:all: -r requirements.txt
+      - name: Test
+        run: .\.venv\Scripts\python.exe -m unittest -v
+      - name: Build
+        run: |
+          .\.venv\Scripts\python.exe prepare.py
+          if ($LASTEXITCODE) { exit 1 }
+          .\.venv\Scripts\python.exe portable.py
+      - name: Test portable package
+        run: |
+          python -m zipfile -e Tresorsuche.zip packaged
+          .\packaged\Tresorsuche\runtime\python.exe -B packaged\Tresorsuche\runtime\launcher.py --self-test
+      - name: Publish private release and Scoop manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = "1.0.$env:GITHUB_RUN_NUMBER.$env:GITHUB_RUN_ATTEMPT"
+          ./packaging/manifest.ps1 -Version $version -Repository $env:GITHUB_REPOSITORY
+          $head = gh api "repos/$env:GITHUB_REPOSITORY/commits/main" --jq .sha
+          if ($LASTEXITCODE) { exit 1 }
+          if ($head -ne $env:GITHUB_SHA) { throw 'main changed during build' }
+          gh release create "v$version" Tresorsuche.zip --target $env:GITHUB_SHA --title "Tresorsuche $version" --notes "Windows x64 · $env:GITHUB_SHA"
+          if ($LASTEXITCODE) { exit 1 }
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add bucket/tresorsuche.json
+          git commit -m "Scoop $version"
+          if ($LASTEXITCODE) { exit 1 }
+          git -c credential.helper= -c "credential.helper=!gh auth git-credential" push origin HEAD:main
