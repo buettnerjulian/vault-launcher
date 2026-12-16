@@ -8,6 +8,20 @@ from vault import Login
 
 
 class Session(unittest.TestCase):
+    def test_scoop_startup(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            script = root / "apps/tresorsuche/1.0.2.1/runtime/windows_user.py"
+            updater = root / "buckets/vault-launcher/Install.ps1"
+            updater.parent.mkdir(parents=True)
+            updater.touch()
+            with patch.object(user, "__file__", str(script)), patch.object(user, "winreg") as reg:
+                # Exercise the actual startup command without writing to the registry.
+                self.startup_patch.stop()
+                user.startup(True)
+                self.assertIn(str(updater), reg.SetValueEx.call_args.args[-1])
+                self.assertTrue(reg.SetValueEx.call_args.args[-1].endswith(" -Startup"))
+
     @classmethod
     def setUpClass(cls):
         cls.app = ui.QApplication.instance() or ui.QApplication([])
@@ -20,6 +34,7 @@ class Session(unittest.TestCase):
         factory.start().NoError = self.store.Status.NoError
         self.addCleanup(factory.stop)
         startup = patch("windows_user.startup")
+        self.startup_patch = startup
         self.startup = startup.start()
         self.addCleanup(startup.stop)
         for name, factory, source in (("keepass", "KeePassSession", "KeePass"),

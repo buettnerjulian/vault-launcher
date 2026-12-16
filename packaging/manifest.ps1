@@ -22,7 +22,8 @@ $package = [ordered]@{
         '$run = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"'
         '$value = Get-ItemPropertyValue -Path $run -Name Tresorsuche -ErrorAction SilentlyContinue'
         '$root = Split-Path -Parent $dir'
-        'if ($value -and $value.Contains("$root\")) { Remove-ItemProperty -Path $run -Name Tresorsuche }'
+        '$scriptPath = Join-Path (Split-Path (Split-Path $root)) "buckets\vault-launcher\Install.ps1"'
+        'if ($value -and ($value.Contains("$root\") -or $value.Contains($scriptPath))) { Remove-ItemProperty -Path $run -Name Tresorsuche }'
     )
 }
 New-Item -ItemType Directory -Force -Path bucket | Out-Null
