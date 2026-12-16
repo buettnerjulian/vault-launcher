@@ -1,5 +1,7 @@
 """Build a relocatable Windows folder using the installed CPython runtime."""
 from pathlib import Path
+import os
+import subprocess
 import sys
 import zipfile
 
@@ -40,7 +42,8 @@ def package(out, prefix, portable):
                     "plugins/platforms/qwindows.dll", "plugins/styles/*.dll", "plugins/imageformats/*.dll"):
         for path in qt.glob(pattern):
             add(path, path.relative_to(site))
-    for name in ("launcher.py", "windows_user.py", "vault.py"):
+    out.write("build/VaultLauncher.exe", prefix + "VaultLauncher.exe")
+    for name in ("launcher.py", "windows_user.py", "vault.py", "vault.ico"):
         add(name, name)
     if portable:
         add("vendor/bw.exe", "vendor/bw.exe")
@@ -52,5 +55,9 @@ def package(out, prefix, portable):
 
 
 if __name__ == "__main__":
+    Path("build").mkdir(exist_ok=True)
+    compiler = Path(os.environ["SystemRoot"]) / r"Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+    subprocess.run([compiler, "/nologo", "/target:winexe", "/win32icon:vault.ico",
+                    r"/out:build\VaultLauncher.exe", r"packaging\VaultLauncher.cs"], check=True)
     build("Tresorsuche.zip", True)
     build("VaultLauncher.zip", False)

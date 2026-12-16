@@ -27,7 +27,7 @@ $package = [ordered]@{
         'Remove-Item -LiteralPath $archive'
     )
     bin = ,@('Start.cmd', 'vault-launcher')
-    shortcuts = ,@('runtime\pythonw.exe', 'Vault Launcher', '-B "$dir\runtime\launcher.py"')
+    shortcuts = ,@('runtime\pythonw.exe', 'Vault Launcher', '-B "$dir\runtime\launcher.py"', 'runtime\vault.ico')
     pre_uninstall = @(
         '$run = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"'
         '$value = Get-ItemPropertyValue -Path $run -Name Tresorsuche -ErrorAction SilentlyContinue'

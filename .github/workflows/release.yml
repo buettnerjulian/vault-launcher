@@ -42,7 +42,8 @@ jobs:
       - name: Test portable package
         run: |
           python -m zipfile -e Tresorsuche.zip packaged
-          .\packaged\Tresorsuche\runtime\python.exe -B packaged\Tresorsuche\runtime\launcher.py --self-test
+          $test = Start-Process .\packaged\Tresorsuche\VaultLauncher.exe -ArgumentList '--self-test' -WindowStyle Hidden -Wait -PassThru
+          if ($test.ExitCode -ne 0) { throw 'Windows launcher self-test failed' }
       - name: Test Scoop package
         run: |
           python -m zipfile -e VaultLauncher.zip scoop-test

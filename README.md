@@ -22,12 +22,12 @@ Wer von `tresorsuche` wechselt, beendet zuerst die alte App, installiert und sta
 
 ## Portable Alternative
 
-**Tresorsuche.zip** vollständig in einen eigenen Benutzerordner entpacken und **Tresorsuche\Start.cmd** doppelklicken. Den Unterordner runtime mitkopieren. Er enthält Python, Qt, den KeePass-Leser und die Bitwarden-CLI 2026.11.0. Kein Setup, kein Scoop und keine Administratorrechte erforderlich. SAP GUI muss für SAP bereits installiert sein. Auf Firmenrechnern gelten die lokalen Ausführungsrichtlinien.
+**Tresorsuche.zip** vollständig in einen eigenen Benutzerordner entpacken. **Tresorsuche\VaultLauncher.exe** startet die Anwendung mit eigenem Schloss-Symbol. Die EXE ist unsigniert. Die Startmenü-Verknüpfung von Scoop und **Start.cmd** verwenden direkt die mitgelieferte Python-Laufzeit. Den Unterordner runtime mitkopieren. Er enthält Python, Qt, den KeePass-Leser und die Bitwarden-CLI 2026.11.0. Kein Setup, kein Scoop und keine Administratorrechte erforderlich. SAP GUI muss für SAP bereits installiert sein. Auf Firmenrechnern gelten die lokalen Ausführungsrichtlinien.
 
 ## Einrichten
 
 1. KeePass und/oder Vaultwarden aktivieren. Bei KeePass die KDBX-Datei und ggf. die Schlüsseldatei auswählen.
-2. Für Vaultwarden die HTTPS-Basisadresse (z. B. https://vault.example.org), E-Mail und Masterpasswort eintragen. Bei aktivierter Authenticator-App zur ersten Anmeldung einen aktuellen sechsstelligen Code eingeben. Andere Zweitfaktoren und SSO sind in dieser Oberfläche nicht implementiert. Die CLI synchronisiert bei jedem Entsperren und benötigt eine Verbindung zum Server.
+2. Für Vaultwarden die HTTPS-Basisadresse (z. B. https://vault.example.org), E-Mail und Masterpasswort eintragen. Bei aktivierter Authenticator-App zur ersten Anmeldung einen aktuellen sechsstelligen Code eingeben. Andere Zweitfaktoren und SSO sind in dieser Oberfläche nicht implementiert. Die CLI benötigt für die erste Anmeldung und die Synchronisierung eine Verbindung zum Server.
 3. Das vertrauenswürdige lokale SAP-Programm sapshcut.exe auswählen, falls es nicht automatisch gefunden wurde. Der im Tresoreintrag genannte Programmpfad wird ignoriert.
 4. Masterpasswörter einmal eingeben und **Speichern und entsperren** wählen. Nur erfolgreich geöffnete Tresore erhalten ein gespeichertes Passwort. Für KeePass mit reiner Schlüsseldatei das Passwort leer lassen. Einmalcodes werden nicht gespeichert.
 
@@ -35,9 +35,9 @@ Wer von `tresorsuche` wechselt, beendet zuerst die alte App, installiert und sta
 
 Beim ersten normalen Start aktiviert die App den Autostart für das aktuelle Windows-Konto. Danach startet sie bei der Anmeldung ohne Fenster. Das türkisfarbene Schloss im Infobereich öffnet die Suche. Rechtsklick bietet **Öffnen**, **Einstellungen**, **Sperren** und **Beenden**. Den Ordner an seinem Speicherort belassen. Nach dem Verschieben die App beenden und am neuen Ort einmal starten.
 
-In **Einstellungen** lässt sich der Autostart unabhängig vom Speichern der Passwörter abschalten. Leere Passwortfelder verwenden die gespeicherten Werte, solange das Konto oder die Dateipfade unverändert bleiben. Neue Passwörter ersetzen die alten nach erfolgreichem Laden. Einen Tresor abwählen und speichern entfernt sein gespeichertes Passwort. Abschalten der automatischen Entsperrung löscht beide gespeicherten Passwörter sofort.
+In **Einstellungen** lässt sich der Autostart unabhängig vom Speichern der Passwörter abschalten. Leere Passwortfelder verwenden die gespeicherten Werte, solange das Konto oder die Dateipfade unverändert bleiben. Neue Passwörter ersetzen die alten nach erfolgreichem Laden. Einen Tresor abwählen und speichern entfernt sein gespeichertes Passwort. Bei geöffnetem Tresor übernimmt **Speichern** Änderungen, einschließlich des Löschens gespeicherter Passwörter beim Abschalten der Automatik. **Zurück zur Suche** oder Esc verwirft ungespeicherte Eingaben. Unveränderte Tresore bleiben während der Bearbeitung geöffnet.
 
-Beim Start und beim Entsperren von Windows lädt die App die ausgewählten Tresore unabhängig voneinander. Bei fehlendem Netzwerk, geänderten Zugangsdaten oder einer erneuten Zwei-Faktor-Abfrage über **Einstellungen** noch einmal entsperren. **Sperren** verlangt bis zum erneuten manuellen Entsperren oder einem Neustart der App eine neue Eingabe. Bei aktivierter Automatik entfällt die Fünf-Minuten-Sperre. Beim Sperren von Windows wird die Trefferliste geleert.
+Beim Start lädt die App die ausgewählten Tresore unabhängig voneinander. Bei aktivierter Automatik schützt sie beim Sperren von Windows die aktuelle Liste mit Windows-DPAPI im Arbeitsspeicher. Nach der Entsperrung steht die Suche sofort wieder zur Verfügung. Die App aktualisiert die Einträge im Hintergrund mit der vorhandenen Sitzung. Bei fehlender Verbindung bleibt der letzte Stand verfügbar. Bei fehlendem Netzwerk, geänderten Zugangsdaten oder einer erneuten Zwei-Faktor-Abfrage über **Einstellungen** noch einmal entsperren. **Sperren** verlangt bis zum erneuten manuellen Entsperren oder einem Neustart der App eine neue Eingabe. Bei aktivierter Automatik entfällt die Fünf-Minuten-Sperre. Beim Sperren von Windows wird die Trefferliste geleert.
 
 ## Automatische Aktualisierung
 

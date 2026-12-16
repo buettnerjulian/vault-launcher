@@ -2,6 +2,8 @@ import ctypes as c
 from ctypes.wintypes import MSG, HWND
 import os
 import hashlib
+import json
+from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
@@ -11,7 +13,7 @@ from PySide6.QtWidgets import (QApplication, QWidget, QLabel, QLineEdit, QPushBu
     QVBoxLayout, QHBoxLayout, QCheckBox, QFileDialog, QTreeWidget, QTreeWidgetItem,
     QHeaderView, QStackedWidget)
 from PySide6.QtWidgets import QSystemTrayIcon, QMenu
-from PySide6.QtGui import QIcon, QPainter, QPixmap, QColor, QPen
+from PySide6.QtGui import QIcon
 import windows_user
 import vault
 
@@ -41,11 +43,13 @@ def button(text, action):
 class Launcher(QWidget):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Tresorsuche")
+        self.setWindowTitle("Vault Launcher")
         self.resize(740, 480)
         self.settings = QSettings("Tresorsuche", "Launcher")
         self.tray = None
         self.manual = False
+        self.suspended = None
+        self.editing = None
         self.staged = {}
         self.errors = []
         self.items = []
@@ -118,7 +122,9 @@ class Launcher(QWidget):
         form.addWidget(self.autostart)
         form.addWidget(self.auto)
         self.unlock = button("Speichern und entsperren", self.load)
-        form.addWidget(self.unlock)
+        self.cancel = button("Zurück zur Suche", self.cancel_settings)
+        self.cancel.hide()
+        row(form, self.cancel, self.unlock)
         for edit in (self.bpass, self.kpass, self.otp):
             edit.returnPressed.connect(self.unlock.click)
         content = QVBoxLayout(main)
@@ -147,6 +153,8 @@ class Launcher(QWidget):
             self.status.setText("Windows-Sitzungssperre nicht verfügbar. Bitte manuell sperren.")
 
     def update_startup(self, enabled):
+        if self.editing is not None:
+            return
         try:
             windows_user.startup(enabled)
             self.settings.setValue("autostart", enabled)
@@ -154,6 +162,8 @@ class Launcher(QWidget):
             self.status.setText("Autostart konnte nicht geändert werden. Windows-Richtlinien und Pfadlänge prüfen.")
 
     def remember_changed(self, enabled):
+        if self.editing is not None:
+            return
         self.settings.setValue("auto", enabled)
         if not enabled:
             self.settings.remove("protected")
@@ -162,22 +172,8 @@ class Launcher(QWidget):
 
     def start(self, background, event):
         self.update_startup(self.autostart.isChecked())
-        pix = QPixmap(64, 64)
-        pix.fill(Qt.transparent)
-        paint = QPainter(pix)
-        paint.setRenderHint(QPainter.Antialiasing)
-        paint.setPen(Qt.NoPen)
-        paint.setBrush(QColor("#16334e"))
-        paint.drawRoundedRect(1, 1, 62, 62, 15, 15)
-        paint.setPen(QPen(QColor("#65dec4"), 6))
-        paint.drawRoundedRect(20, 10, 24, 34, 12, 12)
-        paint.setBrush(QColor("#65dec4"))
-        paint.drawRoundedRect(13, 28, 38, 24, 4, 4)
-        paint.setPen(Qt.NoPen)
-        paint.setBrush(QColor("#16334e"))
-        paint.drawEllipse(27, 34, 10, 12)
-        paint.end()
-        icon = QIcon(pix)
+        icon = QIcon(str(Path(__file__).with_name("vault.ico")))
+        QApplication.instance().setWindowIcon(icon)
         self.setWindowIcon(icon)
         self.tray = QSystemTrayIcon(icon, self)
         self.tray.setToolTip("Tresorsuche · Strg + Alt + K")
@@ -256,20 +252,84 @@ class Launcher(QWidget):
         if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
             self.reveal()
 
-    def reveal(self):
+    def reveal(self, checked=False, *, settings=False):
+        if not settings:
+            self.cancel_settings()
         self.showNormal()
         self.raise_()
         win.SetForegroundWindow(self.handle)
         self.focus_input()
 
     def configure(self):
+        if self.sessions and self.editing is None and not (self.pending.keys() - self.sessions.keys()):
+            self.editing = {box: box.isChecked() for box in
+                            (self.kp, self.bw, self.pw, self.auto, self.autostart)}
+            self.editing.update({edit: edit.text() for edit in
+                                 (self.db, self.key, self.server, self.email, self.sap)})
+            self.pages.setCurrentIndex(0)
+            self.cancel.show()
+            self.unlock.setText("Speichern")
+            self.status.setText("Offene Tresore bleiben aktiv. Passwortfelder für unveränderte Zugänge leer lassen.")
+        self.reveal(settings=True)
+
+    def finish_settings(self):
+        self.editing = None
+        self.cancel.hide()
+        self.unlock.setText("Speichern und entsperren")
+
+    def cancel_settings(self):
+        if self.editing is None:
+            return
+        for widget, value in self.editing.items():
+            if isinstance(widget, QCheckBox):
+                widget.setChecked(value)
+            else:
+                widget.setText(value)
+        for edit in (self.kpass, self.bpass, self.otp):
+            edit.clear()
+        self.finish_settings()
+        self.pages.setCurrentIndex(1)
+        self.refresh(preserve=True)
+        self.status.setText(" · ".join([f"{len(self.items)} Einträge", *self.sync_errors.values()]))
+        self.focus_input()
+
+    def suspend(self):
+        self.hide()
+        self.cancel_settings()
+        if self.suspended is not None:
+            return
+        saved = None
+        if self.auto.isChecked() and self.sessions and not self.manual:
+            try:
+                payload = json.dumps([asdict(item) for item in self.items]).encode()
+                saved = (dict(self.sessions), windows_user.transform(payload, "VaultLauncher/Lock"))
+            except OSError:
+                pass  # Fall back to the normal Windows-protected credentials.
         self.clear_session()
-        if not self.manual and self.auto.isChecked():
-            self.status.setText("Passwortfelder leer lassen, um gespeicherte Passwörter zu verwenden.")
-        self.reveal()
+        self.suspended = saved
 
     def resume(self):
-        if not self.manual and self.auto.isChecked() and (self.kp.isChecked() or self.bw.isChecked()):
+        if self.manual or not self.auto.isChecked():
+            return
+        if self.suspended is not None:
+            sessions, protected = self.suspended
+            self.suspended = None
+            try:
+                data = json.loads(windows_user.transform(protected, "VaultLauncher/Lock", True))
+                for item in data:
+                    item["sap"] = tuple(item["sap"])
+                self.items = [vault.Login(**item) for item in data]
+            except (OSError, ValueError):
+                self.items.clear()
+            else:
+                self.sessions = sessions
+                self.pages.setCurrentIndex(1)
+                self.refresh()
+                self.status.setText("Sitzung fortgesetzt · Aktualisierung läuft …")
+                for name in self.sessions:
+                    self.sync(name, force=True)
+                self.update_menu()
+        if self.kp.isChecked() or self.bw.isChecked():
             self.load(automatic=True)
 
     def account_enabled(self, enabled):
@@ -293,8 +353,7 @@ class Launcher(QWidget):
             self.reveal()
             return True, 0
         if msg.message == 0x2B1 and msg.wParam in (2, 4, 7):
-            self.clear_session()
-            self.hide()
+            self.suspend()
         elif msg.message == 0x2B1 and msg.wParam == 8:
             self.resume()
         return super().nativeEvent(kind, message)
@@ -324,6 +383,7 @@ class Launcher(QWidget):
             event.accept()
 
     def dismiss(self):
+        self.cancel_settings()
         self.query.clear()
         self.kpass.clear()
         self.otp.clear()
@@ -335,7 +395,10 @@ class Launcher(QWidget):
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key_Escape:
-            self.dismiss()
+            if self.editing is not None:
+                self.cancel_settings()
+            else:
+                self.dismiss()
         else:
             super().keyPressEvent(event)
 
@@ -356,6 +419,8 @@ class Launcher(QWidget):
         self.status.setText("Manuell gesperrt. Zum Entsperren Masterpasswort erneut eingeben.")
 
     def clear_session(self):
+        self.cancel_settings()
+        self.suspended = None
         self.manual_sync.clear()
         self.force_after_check = False
         self.staged.clear()
@@ -379,7 +444,18 @@ class Launcher(QWidget):
         self.focus_input()
 
     def load(self, checked=False, *, automatic=False):
-        if self.pending or self.pages.currentIndex():
+        if self.pending.keys() - self.sessions.keys() or self.suspended is not None:
+            return
+        if self.editing is not None:
+            if automatic:
+                return
+            previous = self.editing
+            self.finish_settings()
+            if previous[self.auto] != self.auto.isChecked():
+                self.remember_changed(self.auto.isChecked())
+            if previous[self.autostart] != self.autostart.isChecked():
+                self.update_startup(self.autostart.isChecked())
+        elif self.sessions and not automatic:
             return
         if not automatic:
             for key in ("kp", "bw", "pw", "auto"):
@@ -394,6 +470,26 @@ class Launcher(QWidget):
             ("KeePass", self.kp, self.kpass),
             ("Vaultwarden", self.bw, self.bpass)):
             storage = "protected/" + source
+            if source in self.sessions:
+                if automatic:
+                    continue
+                previous_key = self.history_keys[source]
+                self.restore_history(source)
+                if (toggle.isChecked() and previous_key == self.history_keys[source] and not edit.text()
+                        and not (source == "Vaultwarden" and self.otp.text())):
+                    continue
+                self.sessions.pop(source)
+                self.timers[source].stop()
+                self.sync_errors.pop(source, None)
+                self.manual_sync.discard(source)
+                if source == "KeePass":
+                    self.force_after_check = False
+                task = self.pending.pop(source, None)
+                if task:
+                    task.cancel()
+                self.items = [item for item in self.items if item.source != source]
+                if previous_key != self.history_keys[source]:
+                    self.settings.remove(storage)
             if not toggle.isChecked():
                 if not automatic:
                     self.settings.remove(storage)
@@ -428,8 +524,23 @@ class Launcher(QWidget):
                 self.pending[source] = pool.submit(initial_read, source, password, server, email, self.otp.text().strip())
         for edit in (self.kpass, self.otp, self.bpass):
             edit.clear()
+        self.update_menu()
+        if self.sessions:
+            self.pages.setCurrentIndex(1)
+            self.refresh(preserve=True)
+            self.focus_input()
+            self.status.setText(" ".join(self.errors) or f"{len(self.items)} Einträge")
+            if not self.auto.isChecked():
+                self.idle.start()
+            else:
+                self.idle.stop()
+        else:
+            self.table.clear()
         if not self.pending:
-            self.status.setText(" ".join(self.errors) or "Bitte mindestens einen Tresor auswählen.")
+            self.poll.stop()
+        if not (self.pending.keys() - self.sessions.keys()):
+            if not self.sessions:
+                self.status.setText(" ".join(self.errors) or "Bitte mindestens einen Tresor auswählen.")
             return
         self.pages.widget(0).setEnabled(False)
         self.status.setText("Tresore werden geöffnet …")
@@ -495,6 +606,8 @@ class Launcher(QWidget):
             report = [name + " · " + ("Fehler" if name in self.sync_errors else self.last_success[name])
                       for name in self.sessions]
             self.tray.showMessage("Tresorsuche", "\n".join(report))
+        if self.editing is not None:
+            return
         summary = f"{len(self.items)} Einträge"
         if self.pending:
             summary += " · Lade " + ", ".join(self.pending)
@@ -539,7 +652,9 @@ class Launcher(QWidget):
 
 
 if __name__ == "__main__":
+    c.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Buettner.VaultLauncher")
     app = QApplication([])
+    app.setWindowIcon(QIcon(str(Path(__file__).with_name("vault.ico"))))
     app.setStyle("Fusion")
     app.setStyleSheet("""
         QWidget {background:#121c2c;color:#edf4ff;font:10pt 'Segoe UI'}
@@ -552,6 +667,8 @@ if __name__ == "__main__":
     """)
     import sys
     if sys.argv[1:] == ["--self-test"]:
+        if app.windowIcon().pixmap(32, 32).isNull():
+            sys.exit(4)
         import tempfile
         from pykeepass import create_database
         with tempfile.TemporaryDirectory() as folder:

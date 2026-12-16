@@ -81,6 +81,75 @@ class Session(unittest.TestCase):
         w.auto.setChecked(False)
         self.assertFalse(self.store.contains("protected/KeePass"))
 
+    def test_windows_unlock_offline(self):
+        w = self.w
+        login = Login("Vaultwarden", "SAP", "demo", sap=("PRD", "100"), password="dummy")
+        self.bitwarden.return_value.read.return_value = [login]
+        self.save(False, True)
+        session = w.sessions["Vaultwarden"]
+        session.read.side_effect = OSError("offline")
+        for event in (7, 4, 7):
+            ui.win.SendMessageW(w.handle, 0x2B1, event, 0)
+        self.assertFalse(w.items)
+        self.assertFalse(w.sessions)
+        self.assertNotIn(b"dummy", w.suspended[1])
+        ui.win.SendMessageW(w.handle, 0x2B1, 8, 0)
+        self.assertEqual(w.table.currentItem().login, login)
+        self.finish()
+        self.assertEqual(w.items, [login])
+        self.assertIs(w.sessions["Vaultwarden"], session)
+        self.bitwarden.assert_called_once()
+        w.lock()
+        w.suspend()
+        w.resume()
+        self.assertFalse(w.sessions or w.pending or w.items)
+
+    def test_settings_keeps_sessions(self):
+        self.save(True, True)
+        w = self.w
+        original = dict(w.sessions)
+        w.query.setText("test")
+        with patch.object(w, "showNormal"), patch.object(w, "raise_"):
+            w.configure()
+            w.server.setText("https://changed.example.org")
+            w.auto.setChecked(False)
+            w.sync("Vaultwarden")
+            self.finish()
+            self.assertEqual(w.pages.currentIndex(), 0)
+            self.assertEqual(w.sessions, original)
+            w.cancel.click()
+            self.assertEqual(w.server.text(), "https://vault.example.org")
+            self.assertTrue(w.auto.isChecked())
+            self.assertTrue(self.store.contains("protected/Vaultwarden"))
+            self.assertEqual(w.query.text(), "test")
+            w.configure()
+            w.pw.setChecked(True)
+            w.unlock.click()
+            self.assertEqual(w.pages.currentIndex(), 1)
+            self.assertEqual(w.sessions, original)
+            w.configure()
+            w.kp.setChecked(False)
+            w.unlock.click()
+            self.assertEqual(set(w.sessions), {"Vaultwarden"})
+            self.assertEqual(len(w.items), 1)
+            self.bitwarden.assert_called_once()
+            self.keepass.assert_called_once()
+
+    def test_lock_during_settings(self):
+        self.save(False, True)
+        w = self.w
+        with patch.object(w, "showNormal"), patch.object(w, "raise_"):
+            w.configure()
+        w.bpass.setText("discard")
+        w.bw.setChecked(False)
+        w.suspend()
+        self.assertEqual(w.bpass.text(), "")
+        w.resume()
+        self.finish()
+        self.assertEqual(w.pages.currentIndex(), 1)
+        self.assertTrue(w.bw.isChecked())
+        self.bitwarden.assert_called_once()
+
     def test_vaultwarden(self):
         self.save(False, True)
         window = ui.Launcher()
@@ -151,6 +220,8 @@ class Session(unittest.TestCase):
         with patch.object(ui.QSystemTrayIcon, "show"):
             self.w.start(True, None)
         self.startup.assert_called_once_with(True)
+        self.assertFalse(self.w.tray.icon().pixmap(16, 16).isNull())
+        self.assertFalse(self.w.windowIcon().pixmap(48, 48).isNull())
         self.assertFalse(self.w.sync_action.isEnabled())
         self.assertIn("deaktiviert", self.w.history_actions["KeePass"].text())
         self.assertTrue(self.w.isHidden())
