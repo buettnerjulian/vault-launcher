@@ -11,8 +11,8 @@ class Session(unittest.TestCase):
     def test_scoop_startup(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            script = root / "apps/tresorsuche/1.0.2.1/runtime/windows_user.py"
-            updater = root / "buckets/vault-launcher/Install.ps1"
+            script = root / "apps/vault-launcher/1.0.2.1/runtime/windows_user.py"
+            updater = root / "apps/vault-launcher/current/Update.ps1"
             updater.parent.mkdir(parents=True)
             updater.touch()
             with patch.object(user, "__file__", str(script)), patch.object(user, "winreg") as reg:
@@ -20,7 +20,7 @@ class Session(unittest.TestCase):
                 self.startup_patch.stop()
                 user.startup(True)
                 self.assertIn(str(updater.resolve()), reg.SetValueEx.call_args.args[-1])
-                self.assertTrue(reg.SetValueEx.call_args.args[-1].endswith(" -Startup"))
+                self.assertIn(" -File ", reg.SetValueEx.call_args.args[-1])
 
     @classmethod
     def setUpClass(cls):

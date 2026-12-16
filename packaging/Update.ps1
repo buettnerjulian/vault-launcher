@@ -1,0 +1,34 @@
+# Executed at Windows sign-in, before the tray process holds files open.
+$ErrorActionPreference = 'Stop'
+$appRoot = Split-Path $PSScriptRoot
+$current = Join-Path $appRoot 'current'
+$root = Split-Path (Split-Path $appRoot)
+$bucket = Join-Path $root 'buckets\privat'
+$oldPrompt = $env:GIT_TERMINAL_PROMPT
+$oldInteractive = $env:GCM_INTERACTIVE
+$previous = (Get-Item -LiteralPath $current).Target | Select-Object -First 1
+try {
+    $env:GIT_TERMINAL_PROMPT = '0'
+    $env:GCM_INTERACTIVE = 'never'
+    $origin = git -C $bucket remote get-url origin
+    if ($origin -ne 'https://github.com/buettnerjulian/scoop-bucket.git') { throw 'Unexpected bucket origin' }
+    git -C $bucket -c http.lowSpeedLimit=100 -c http.lowSpeedTime=10 pull --ff-only origin main
+    if ($LASTEXITCODE) { throw 'Bucket update failed' }
+    $target = Get-Content -Raw -LiteralPath "$bucket\bucket\vault-launcher.json" | ConvertFrom-Json
+    $info = Get-Item -LiteralPath "$current\scoop-manifest.json","$current\manifest.json" -ErrorAction SilentlyContinue | Select-Object -First 1
+    $installed = Get-Content -Raw -LiteralPath $info.FullName | ConvertFrom-Json
+    if ([version]$installed.version -lt [version]$target.version) {
+        # Verify access before Scoop starts replacing the installed version.
+        gh release view "v$($target.version)" --repo buettnerjulian/vault-launcher --json tagName
+        if ($LASTEXITCODE) { throw 'Private release unavailable' }
+        scoop update vault-launcher
+        if ($LASTEXITCODE) { throw 'Scoop update failed' }
+    }
+} catch {
+    Write-Warning $_.Exception.Message
+} finally {
+    $env:GIT_TERMINAL_PROMPT = $oldPrompt
+    $env:GCM_INTERACTIVE = $oldInteractive
+    if (!(Test-Path "$current\runtime\pythonw.exe") -and $previous) { $current = $previous }
+    Start-Process -FilePath "$current\runtime\pythonw.exe" -WorkingDirectory "$current\runtime" -ArgumentList '-B launcher.py --tray' -WindowStyle Hidden
+}

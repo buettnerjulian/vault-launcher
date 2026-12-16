@@ -5,9 +5,15 @@ import zipfile
 
 base = Path(sys.base_prefix)
 site = Path(sys.prefix) / "Lib/site-packages"
-with zipfile.ZipFile("Tresorsuche.zip", "w", zipfile.ZIP_DEFLATED, compresslevel=3) as out:
+def build(filename, portable):
+    prefix = "Tresorsuche/" if portable else ""
+    with zipfile.ZipFile(filename, "w", zipfile.ZIP_DEFLATED, compresslevel=3) as out:
+        package(out, prefix, portable)
+
+
+def package(out, prefix, portable):
     def add(source, dest):
-        out.write(source, "Tresorsuche/runtime/" + str(dest))
+        out.write(source, prefix + "runtime/" + str(dest))
 
     for name in ("pythonw.exe", "python.exe", "python314.dll", "python3.dll", "LICENSE.txt",
                  "vcruntime140.dll", "vcruntime140_1.dll"):
@@ -34,8 +40,17 @@ with zipfile.ZipFile("Tresorsuche.zip", "w", zipfile.ZIP_DEFLATED, compresslevel
                     "plugins/platforms/qwindows.dll", "plugins/styles/*.dll", "plugins/imageformats/*.dll"):
         for path in qt.glob(pattern):
             add(path, path.relative_to(site))
-    for name in ("launcher.py", "windows_user.py", "vault.py", "vendor/bw.exe"):
+    for name in ("launcher.py", "windows_user.py", "vault.py"):
         add(name, name)
-    out.writestr("Tresorsuche/runtime/python314._pth", ".\nLib\nDLLs\n")
-    out.writestr("Tresorsuche/Start.cmd", '@echo off\r\ncd /d "%~dp0runtime"\r\nstart "" "pythonw.exe" -B launcher.py\r\n')
-    out.write("README.md", "Tresorsuche/README.md")
+    if portable:
+        add("vendor/bw.exe", "vendor/bw.exe")
+    else:
+        out.write("packaging/Update.ps1", "Update.ps1")
+    out.writestr(prefix + "runtime/python314._pth", ".\nLib\nDLLs\n")
+    out.writestr(prefix + "Start.cmd", '@echo off\r\ncd /d "%~dp0runtime"\r\nstart "" "pythonw.exe" -B launcher.py\r\n')
+    out.write("README.md", prefix + "README.md")
+
+
+if __name__ == "__main__":
+    build("Tresorsuche.zip", True)
+    build("VaultLauncher.zip", False)

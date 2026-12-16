@@ -13,18 +13,20 @@ concurrency:
 jobs:
   release:
     if: github.ref == 'refs/heads/main' && github.event.repository.private
+    outputs:
+      version: ${{ steps.publish.outputs.version }}
     runs-on: windows-2025
     timeout-minutes: 20
     defaults:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
-          python-version: '3.14.6'
+          python-version: '3.14'
           architecture: x64
       - name: Install dependencies
         run: |
@@ -41,7 +43,14 @@ jobs:
         run: |
           python -m zipfile -e Tresorsuche.zip packaged
           .\packaged\Tresorsuche\runtime\python.exe -B packaged\Tresorsuche\runtime\launcher.py --self-test
+      - name: Test Scoop package
+        run: |
+          python -m zipfile -e VaultLauncher.zip scoop-test
+          New-Item -ItemType Directory -Path scoop-test/runtime/vendor -Force
+          Copy-Item vendor/bw.exe scoop-test/runtime/vendor/
+          .\scoop-test\runtime\python.exe -B scoop-test\runtime\launcher.py --self-test
       - name: Publish private release and Scoop manifest
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -50,11 +59,34 @@ jobs:
           $head = gh api "repos/$env:GITHUB_REPOSITORY/commits/main" --jq .sha
           if ($LASTEXITCODE) { exit 1 }
           if ($head -ne $env:GITHUB_SHA) { throw 'main changed during build' }
-          gh release create "v$version" Tresorsuche.zip --target $env:GITHUB_SHA --title "Tresorsuche $version" --notes "Windows x64 · $env:GITHUB_SHA"
+          gh release create "v$version" Tresorsuche.zip VaultLauncher.zip vault-launcher.json --target $env:GITHUB_SHA --title "Tresorsuche $version" --notes "Windows x64 · $env:GITHUB_SHA"
           if ($LASTEXITCODE) { exit 1 }
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+  bucket:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: buettnerjulian/scoop-bucket
+          ref: main
+          ssh-key: ${{ secrets.SCOOP_BUCKET_DEPLOY_KEY }}
+      - name: Publish verified manifest to the shared private bucket
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.release.outputs.version }}
+        run: |
+          mkdir -p bucket
+          gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --pattern vault-launcher.json --dir bucket --clobber
+          jq -e --arg v "$VERSION" '.version == $v' bucket/vault-launcher.json
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add bucket/tresorsuche.json
-          git commit -m "Scoop $version"
-          if ($LASTEXITCODE) { exit 1 }
-          git -c credential.helper= -c "credential.helper=!gh auth git-credential" push origin HEAD:main
+          git add bucket/vault-launcher.json
+          git diff --cached --quiet && exit 0
+          git commit -m "vault-launcher: $VERSION"
+          git pull --rebase origin main
+          git push origin HEAD:main

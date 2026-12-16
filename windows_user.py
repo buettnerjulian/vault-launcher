@@ -38,13 +38,12 @@ def startup(enabled):
     else:
         script = Path(__file__).resolve().with_name("launcher.py")
         command = f'"{exe.with_name("pythonw.exe")}" -B "{script}" --tray'
-        # A Scoop junction may resolve to a versioned directory. The updater
-        # runs outside it so Scoop can switch "current" before we open the UI.
+        # Keep the autostart path stable across Scoop upgrades.
         app = script.parents[2]
-        if app.name.lower() == "tresorsuche" and app.parent.name.lower() == "apps":
-            updater = app.parent.parent / "buckets/vault-launcher/Install.ps1"
+        if app.name.lower() == "vault-launcher" and app.parent.name.lower() == "apps":
+            updater = app / "current/Update.ps1"
             if updater.is_file():
-                command = f'powershell.exe -NoProfile -WindowStyle Hidden -File "{updater}" -Startup'
+                command = f'powershell.exe -NoProfile -WindowStyle Hidden -File "{updater}"'
     with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, RUN, 0, winreg.KEY_SET_VALUE) as key:
         if enabled:
             if len(command) > 259:

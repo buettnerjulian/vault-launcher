@@ -1,21 +1,24 @@
 # Tresorsuche für Windows x64
 
-## Private Installation über Scoop
+## Installation mit Scoop
 
-Auf diesem Rechner genügt der Startmenüeintrag **Tresorsuche** oder der Befehl `tresorsuche`. Die Scoop-Fassung prüft bei der Windows-Anmeldung vor dem Start der Tray-App auf neue Versionen, solange **Mit Windows starten** aktiviert ist. Die laufende Anwendung wird dabei nicht unterbrochen. Bei einem fehlgeschlagenen Abruf startet die vorhandene Installation, sofern sie verfügbar ist.
-
-Für einen weiteren Windows-PC mit Scoop, Git und GitHub CLI wird Lesezugriff auf das private Repository [buettnerjulian/vault-launcher](https://github.com/buettnerjulian/vault-launcher) benötigt. In PowerShell einmalig bei GitHub anmelden, falls noch nicht geschehen. Auch Git muss das private Repository über HTTPS lesen dürfen. Bei Bedarf Git mit `gh auth setup-git` einrichten.
+Einmal pro Windows-Konto den gemeinsamen privaten Bucket einrichten. Git und eine bei GitHub angemeldete GitHub CLI mit Leserechten für beide privaten Repositories sind erforderlich. Falls nötig zuerst `scoop install git gh`, `gh auth login --hostname github.com --git-protocol https --web` und `gh auth setup-git` ausführen.
 
 ```powershell
-gh auth login --hostname github.com --git-protocol https --web
-scoop bucket add vault-launcher https://github.com/buettnerjulian/vault-launcher.git
-$root = if ($env:SCOOP) { $env:SCOOP } else { Join-Path $HOME 'scoop' }
-& "$root\buckets\vault-launcher\Install.ps1"
+scoop bucket add privat https://github.com/buettnerjulian/scoop-bucket.git
 ```
 
-Zur manuellen Aktualisierung die App über das Tray-Menü beenden und die letzten beiden Zeilen erneut ausführen. Das Skript ruft den privaten Bucket ab und nutzt die GitHub-CLI-Anmeldung für den Download über Scoop. Die Anmeldedaten gehören weder in die Download-URL noch ins Manifest. Scoop prüft die SHA-256-Summe vor der Installation. Ein einfacher Aufruf von `scoop update tresorsuche` benötigt separat eingerichteten privaten GitHub-Zugriff für Scoop.
+Danach genügt für die Installation
 
-Zum Entfernen die App beenden, dann `scoop uninstall tresorsuche` und bei Bedarf `scoop bucket rm vault-launcher` ausführen. Lokale Einstellungen und Profildaten bleiben erhalten. Zum Löschen gespeicherter Masterpasswörter vorher die automatische Entsperrung in den Einstellungen deaktivieren.
+```powershell
+scoop install vault-launcher
+```
+
+Über das Startmenü **Vault Launcher** oder mit `vault-launcher` starten. Beim ersten Start richtet die App den Autostart für das eigene Konto ein. Mit aktiviertem Autostart prüft die App bei jeder Windows-Anmeldung den Bucket **privat** auf Updates, bevor die Tray-App startet. Den Namen **privat** für diesen Bucket verwenden. Bei fehlender Verbindung startet die vorhandene Version, sofern sie verfügbar ist.
+
+Für ein manuelles Update die Anwendung im Infobereich beenden, dann `scoop update` und `scoop update vault-launcher` ausführen. Zum Entfernen nach dem Beenden `scoop uninstall vault-launcher` verwenden. Der gemeinsame Bucket kann für weitere Tools registriert bleiben.
+
+Wer von `tresorsuche` wechselt, beendet zuerst die alte App, installiert und startet Vault Launcher und prüft den Autostart. Danach kann das alte Paket mit `scoop uninstall tresorsuche` entfernt werden. Lokale Einstellungen und Profildaten bleiben erhalten. Zum Löschen gespeicherter Masterpasswörter vorher die automatische Entsperrung in den Einstellungen deaktivieren.
 
 ## Portable Alternative
 
@@ -71,8 +74,8 @@ Tests im Projektordner mit `.\.venv\Scripts\python.exe -m unittest -v` ausführe
 
 ## Für Entwickler
 
-Änderungen an Code oder Build-Dateien auf `main` starten [Windows release](https://github.com/buettnerjulian/vault-launcher/actions/workflows/release.yml). Der Workflow testet die App auf Windows x64, erstellt das ZIP, führt den Paket-Selbsttest aus und veröffentlicht ein privates GitHub-Release. Die Version hat das Format `1.0.Laufnummer.Versuch`. Anschließend aktualisiert der Bot `bucket/tresorsuche.json` auf `main`. Vor der nächsten Änderung mit `git pull --ff-only` synchronisieren. Reine Markdown- und Bucket-Änderungen lösen keinen neuen Build aus. Einen Build kann man auch in GitHub Actions mit **Run workflow** anstoßen.
+Änderungen an Code oder Build-Dateien auf `main` starten [Windows release](https://github.com/buettnerjulian/vault-launcher/actions/workflows/release.yml). Der Workflow testet die App auf Windows x64, erstellt das ZIP, führt den Paket-Selbsttest aus und veröffentlicht ein privates GitHub-Release. Die Version hat das Format `1.0.Laufnummer.Versuch`. Danach schreibt ein eigener Job die Datei `bucket/vault-launcher.json` in den [privaten Scoop-Bucket](https://github.com/buettnerjulian/scoop-bucket). Die App wird über `gh release download` geladen und die Bitwarden-CLI direkt von Scoop. Das Manifest enthält für beide Downloads SHA-256-Prüfsummen. Für die portable Verwendung das vollständige Archiv `Tresorsuche.zip` wählen. `VaultLauncher.zip` ist der Teil für Scoop ohne die CLI.
 
-Nur vertrauenswürdigen Personen Schreibzugriff erteilen. Der Bucket liefert ausführbaren Code, darunter das Anmeldeskript. Die Prüfsumme verifiziert den Download anhand des Manifests aus demselben Repository. Die Windows-Pakete erhalten keine separate Codesignatur.
+Der Schreibzugriff des Deploy-Keys im Actions-Secret `SCOOP_BUCKET_DEPLOY_KEY` umfasst das komplette Bucket-Repository. Nur vertrauenswürdigen Personen Schreibzugriff auf die Repositories erteilen. Windows-Pakete erhalten keine separate Codesignatur.
 
 Für einen neuen Build im Quellprojekt mit Python 3.14 x64 zunächst Setup.cmd und dann `.venv\Scripts\python.exe portable.py` ausführen. prepare.py prüft das Bitwarden-Archiv vor dem Entpacken per SHA-256. Für Updates der eingebetteten CLI die Version und den vertrauenswürdigen Hash aktualisieren und die Anwendung neu bauen. Der Aufruf `.\runtime\python.exe -B runtime\launcher.py --self-test` im entpackten Ordner testet eine temporäre KDBX-Datei, die Ergebnisliste und die CLI-Version ohne ein echtes Konto.
