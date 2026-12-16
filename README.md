@@ -63,7 +63,9 @@ Alternativ zwei benutzerdefinierte Textfelder SAP_SYSTEM und SAP_CLIENT anlegen.
 
 **SAP-Passwort übergeben** ist standardmäßig aus. Aktivieren, wenn die Firma es erlaubt und SAP GUI die Übergabe unterstützt. Das Passwort kann dabei für berechtigte Prozesse sichtbar sein und bei aktivierter [Windows-Prozessprotokollierung](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-auditsettings) im Klartext protokolliert werden.
 
-Für Web-Logins öffnet die App die erste gültige HTTP(S)-Adresse im Standardbrowser. Autofill übernimmt ggf. die Browser-Erweiterung. Einträge ohne Ziel sind nur suchbar. Papierkorb, Vaultwarden-Einträge mit erneuter Passwortabfrage und ungültige SAP-Vorlagen werden ausgelassen.
+Bei einem Vaultwarden-Login mit Webadresse und gültigem SAP-Ziel erscheinen zwei Treffer. Der erste zeigt die Domain und öffnet die erste gültige HTTP(S)-Adresse im Standardbrowser. Der zweite zeigt beispielsweise **SAP GUI · PRD / 100** und startet SAP GUI. Die Suche nach `gui` findet gezielt den SAP-Treffer. Beide Treffer verwenden denselben Tresoreintrag. Ein ungültiger SAP-Befehl lässt die Webadresse weiterhin nutzbar.
+
+Autofill übernimmt ggf. die Browser-Erweiterung. Einträge ohne Ziel sind nur suchbar. Papierkorb und Vaultwarden-Einträge mit erneuter Passwortabfrage werden ausgelassen.
 
 ## Datenschutz und Tests
 

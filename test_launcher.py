@@ -12,6 +12,30 @@ CMD = r'cmd://"C:\Program Files (x86)\SAP\FrontEnd\SAPgui\sapshcut.exe" -system=
 
 
 class Test(unittest.TestCase):
+    def test_web_and_sap(self):
+        web = "https://portal.example.org/login"
+        for urls in ([web, CMD], [CMD, r"https\://portal.example.org/login", web]):
+            entry = dict(id="both", name="Portal", login=dict(
+                username="demo", password="dummy", uris=[dict(uri=url) for url in urls]))
+            with patch("vault.bw", side_effect=["", json.dumps([entry])]):
+                browser, sap = vault.synced_items()
+            self.assertEqual(browser.target, "portal.example.org")
+            self.assertEqual(browser.password, "")
+            self.assertEqual(sap.target, "SAP GUI · PRD / 100")
+            self.assertEqual(sap.password, "dummy")
+            self.assertEqual(sap.url, "")
+            self.assertEqual(vault.search([browser, sap], "portal gui"), [sap])
+            with patch("os.startfile") as start:
+                vault.launch(browser, "", True)
+                start.assert_called_once_with(web)
+
+    def test_invalid_command_keeps_web_target(self):
+        for command in ("cmd://calc.exe", CMD + " -command=foo"):
+            entry = dict(login=dict(uris=[dict(uri=command), dict(uri="https://example.org")]))
+            only, = vault.vaultwarden_targets(entry)
+            self.assertEqual(only.url, "https://example.org")
+            self.assertFalse(only.sap)
+
     def test_file_replacement(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "demo.kdbx"

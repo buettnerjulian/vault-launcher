@@ -632,7 +632,8 @@ class Launcher(QWidget):
             line.login = item
             self.table.addTopLevelItem(line)
             if previous and item.source == previous.source and (
-                    (item.uid and item.uid == previous.uid) or item == previous):
+                    (item.uid and item.uid == previous.uid and bool(item.sap) == bool(previous.sap))
+                    or item == previous):
                 current = line
         if self.table.topLevelItemCount():
             self.table.setCurrentItem(current or self.table.topLevelItem(0))

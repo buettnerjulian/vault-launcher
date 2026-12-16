@@ -175,6 +175,19 @@ class Session(unittest.TestCase):
         self.assertEqual(len(self.w.items), 1)
         self.assertIn("Vaultwarden", self.w.status.text())
 
+    def test_refresh_preserves_target_for_shared_id(self):
+        self.save(False, True)
+        w = self.w
+        for index in (0, 1):
+            w.items = [Login("Vaultwarden", "Portal", "demo", "https://example.org", uid="both"),
+                       Login("Vaultwarden", "Portal", "demo", sap=("PRD", "100"), uid="both")]
+            w.refresh()
+            w.table.setCurrentItem(w.table.topLevelItem(index))
+            for item in w.items:
+                item.title = "Renamed"
+            w.refresh(preserve=True)
+            self.assertEqual(w.table.currentItem().login, w.items[index])
+
     def test_refresh(self):
         self.save(True, True)
         w = self.w

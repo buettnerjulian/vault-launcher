@@ -23,7 +23,7 @@ class Login:
 
     @property
     def target(self):
-        return "SAP " + " / ".join(self.sap) if self.sap else urlsplit(self.url).netloc or "Keine Webadresse"
+        return "SAP GUI · " + " / ".join(self.sap) if self.sap else urlsplit(self.url).netloc or "Keine Webadresse"
 
 
 def website(url):
@@ -168,6 +168,25 @@ def bitwarden_session(password, server, email, otp=""):
     return BitwardenSession(str(profile), session)
 
 
+def vaultwarden_targets(entry):
+    data = entry["login"]
+    title = entry.get("name") or "(ohne Titel)"
+    user = data.get("username") or ""
+    uid = entry.get("id", "")
+    urls = [re.sub(r"^(https?)\\://", r"\1://", u["uri"].strip(), flags=re.I)
+            for u in data.get("uris") or [] if u.get("uri")]
+    web = next((url for url in urls if website(url)), "")
+    if web:
+        yield Login("Vaultwarden", title, user, url=web, uid=uid)
+
+    fields = {f.get("name"): f.get("value") for f in entry.get("fields") or []}
+    commands = [url for url in urls if url.lower().startswith("cmd://")]
+    item = login("Vaultwarden", title, user, commands, fields, data.get("password"))
+    if item and (item.sap or not web):
+        item.uid = uid
+        yield item
+
+
 def synced_items(**env):
     bw("sync", **env)
     items = json.loads(bw("list", "items", **env))
@@ -178,12 +197,7 @@ def synced_items(**env):
         data = entry.get("login")
         if not data or entry.get("deletedDate") or entry.get("reprompt"):
             continue
-        urls = [u.get("uri") for u in data.get("uris") or []]
-        fields = {f.get("name"): f.get("value") for f in entry.get("fields") or []}
-        item = login("Vaultwarden", entry.get("name"), data.get("username"), urls, fields, data.get("password"))
-        if item:
-            item.uid = entry.get("id", "")
-            result.append(item)
+        result.extend(vaultwarden_targets(entry))
     return result
 
 
