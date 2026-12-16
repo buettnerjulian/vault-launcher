@@ -12,6 +12,27 @@ CMD = r'cmd://"C:\Program Files (x86)\SAP\FrontEnd\SAPgui\sapshcut.exe" -system=
 
 
 class Test(unittest.TestCase):
+    def test_sap_short_command(self):
+        uri = "cmd://sapshcut -maxgui -system=Q40 -client=100 -user={USERNAME} -pw={PASSWORD} -l=DE"
+        entry = dict(id="sap-only", name="Demo", login=dict(
+            username="demo", password="dummy", uris=[dict(uri=uri)]))
+        with patch("vault.bw", side_effect=["", json.dumps([entry])]):
+            item, = vault.synced_items()
+        self.assertEqual(item.target, "SAP GUI · Q40 / 100")
+        self.assertEqual(item.url, "")
+        with tempfile.TemporaryDirectory() as folder, patch("vault.subprocess.Popen") as start:
+            exe = Path(folder) / "sapshcut.exe"
+            exe.touch()
+            vault.launch(item, str(exe), True)
+            start.assert_called_once_with([str(exe), "-maxgui", "-system=Q40", "-client=100",
+                                           "-user=demo", "-pw=dummy", "-l=DE"], shell=False)
+            vault.launch(item, str(exe), False)
+            self.assertNotIn("-pw=dummy", start.call_args.args[0])
+        for invalid in (" -maxgui", " -command=foo", " -l=EN", " & calc.exe"):
+            self.assertIsNone(vault.login("Vaultwarden", "Demo", "demo", [uri + invalid], {}, "dummy"))
+        for language in ("D1", "DE;calc", "DEU", "{PASSWORD}"):
+            self.assertIsNone(vault.login("Vaultwarden", "Demo", "demo", [uri[:-2] + language], {}, "dummy"))
+
     def test_web_and_sap(self):
         web = "https://portal.example.org/login"
         for urls in ([web, CMD], [CMD, r"https\://portal.example.org/login", web]):

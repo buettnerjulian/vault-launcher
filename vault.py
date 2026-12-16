@@ -20,6 +20,8 @@ class Login:
     sap: tuple = ()
     password: str = field(default="", repr=False)
     uid: str = ""
+    maxgui: bool = False
+    language: str = ""
 
     @property
     def target(self):
@@ -37,18 +39,30 @@ def website(url):
         return False
 
 
+SAP_COMMAND = re.compile(
+    r'^cmd://\s*(?P<quote>"?)(?:[^"\r\n]*[\\/])?sapshcut(?:\.exe)?(?P=quote)\s+(?P<args>.+)$',
+    re.I,
+)
+
+
 def login(source, title, user, urls, fields, secret):
     urls = [s.strip() for s in urls if s]
     sap = ()
+    options = {}
     for url in urls:
-        if not re.match(r'^cmd://(?:"[^"]*\\sapshcut\.exe"|"?sapshcut\.exe"?|[^"]*\\sapshcut\.exe)\s', url, re.I):
+        command = SAP_COMMAND.fullmatch(url)
+        if not command:
             continue
-        options = {}
-        for token in re.split(r'(?i)sapshcut\.exe"?\s+', url, maxsplit=1)[1].split():
-            match = re.fullmatch(r'-(system|client|user|pw)=("?)([\w{}]+)\2', token, re.I)
+        for token in command["args"].split():
+            if token.lower() == "-maxgui" and "maxgui" not in options:
+                options["maxgui"] = True
+                continue
+            match = re.fullmatch(r'-(system|client|user|pw|l)=("?)([\w{}]+)\2', token, re.I)
             if not match or match[1].lower() in options:
                 return None
             options[match[1].lower()] = match[3]
+        if "l" in options and not re.fullmatch("[a-zA-Z]{2}", options["l"]):
+            return None
         sid, client = options.get("system", ""), options.get("client", "")
         if (options.get("user", "").upper() != "{USERNAME}" or
                 options.get("pw", "").upper() != "{PASSWORD}"):
@@ -61,7 +75,8 @@ def login(source, title, user, urls, fields, secret):
             return None
         sap = (sid.upper(), client)
     url = "" if sap else next((s for s in urls if website(s)), "")
-    return Login(source, title or "(ohne Titel)", user or "", url, sap, (secret or "") if sap else "")
+    return Login(source, title or "(ohne Titel)", user or "", url, sap, (secret or "") if sap else "",
+                 maxgui=options.get("maxgui", False), language=options.get("l", "").upper())
 
 
 def keepass(path, key, password):
@@ -173,7 +188,7 @@ def vaultwarden_targets(entry):
     title = entry.get("name") or "(ohne Titel)"
     user = data.get("username") or ""
     uid = entry.get("id", "")
-    urls = [re.sub(r"^(https?)\\://", r"\1://", u["uri"].strip(), flags=re.I)
+    urls = [re.sub(r"^(https?|cmd)\\://", r"\1://", u["uri"].strip(), flags=re.I)
             for u in data.get("uris") or [] if u.get("uri")]
     web = next((url for url in urls if website(url)), "")
     if web:
@@ -216,9 +231,14 @@ def launch(item, executable, use_password):
         sid, client = item.sap
         if not item.user or (use_password and not item.password):
             raise ValueError()
-        args = [str(path), "-system=" + sid, "-client=" + client, "-user=" + item.user]
+        args = [str(path)]
+        if item.maxgui:
+            args.append("-maxgui")
+        args.extend(["-system=" + sid, "-client=" + client, "-user=" + item.user])
         if use_password:
             args.append("-pw=" + item.password)
+        if item.language:
+            args.append("-l=" + item.language)
         subprocess.Popen(args, shell=False)
     elif website(item.url):
         os.startfile(item.url)

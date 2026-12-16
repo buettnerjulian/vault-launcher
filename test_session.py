@@ -8,6 +8,27 @@ from vault import Login
 
 
 class Session(unittest.TestCase):
+    def test_sap_picker(self):
+        w = self.w
+        w.sap.clear()
+        item = Login("Vaultwarden", "Demo", "user", sap=("Q40", "100"))
+        w.items = [item]
+        w.pages.setCurrentIndex(1)
+        w.refresh()
+        with tempfile.TemporaryDirectory() as folder, patch("launcher.vault.launch") as launch, \
+                patch.object(ui.QFileDialog, "getOpenFileName") as choose:
+            path = Path(folder) / "sapshcut.exe"
+            path.touch()
+            choose.return_value = ("", "")
+            w.open_item()
+            launch.assert_not_called()
+            choose.return_value = (str(path), "")
+            w.open_item()
+            launch.assert_called_once_with(item, str(path), False)
+            self.assertEqual(self.store.value("sap"), str(path))
+            w.open_item()
+            self.assertEqual(choose.call_count, 2)
+
     def test_scoop_startup(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

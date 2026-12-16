@@ -59,7 +59,11 @@ Unterstütztes URL-Muster in KeePass und Vaultwarden, auch mit Anführungszeiche
 
     cmd://"C:\Program Files (x86)\SAP\FrontEnd\SAPgui\sapshcut.exe" -system=PRD -client=100 -user={USERNAME} -pw={PASSWORD}
 
-Alternativ zwei benutzerdefinierte Textfelder SAP_SYSTEM und SAP_CLIENT anlegen. Die System-ID besteht aus drei Buchstaben oder Ziffern, der Mandant aus drei Ziffern. Benutzer und Passwort kommen aus den Standardfeldern. Zusätzliche Befehlsoptionen werden nicht unterstützt. KeePass-Feldreferenzen werden nicht aufgelöst.
+Auch die Kurzform ohne Pfad und Dateiendung funktioniert. Optional öffnet `-maxgui` das Fenster maximiert und `-l=DE` wählt die Sprache über einen zweibuchstabigen Code. Eine Webadresse ist dafür nicht erforderlich.
+
+    cmd://sapshcut -maxgui -system=Q40 -client=100 -user={USERNAME} -pw={PASSWORD} -l=DE
+
+Fehlt der lokale Programmpfad, fragt die App beim ersten SAP-Start nach der installierten `sapshcut.exe` und speichert die Auswahl. Alternativ zwei benutzerdefinierte Textfelder SAP_SYSTEM und SAP_CLIENT für die Zuordnung anlegen. Die System-ID besteht aus drei Buchstaben oder Ziffern, der Mandant aus drei Ziffern. Benutzer und Passwort kommen aus den Standardfeldern. Andere Befehlsoptionen werden nicht unterstützt. KeePass-Feldreferenzen werden nicht aufgelöst.
 
 **SAP-Passwort übergeben** ist standardmäßig aus. Aktivieren, wenn die Firma es erlaubt und SAP GUI die Übergabe unterstützt. Das Passwort kann dabei für berechtigte Prozesse sichtbar sein und bei aktivierter [Windows-Prozessprotokollierung](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-auditsettings) im Klartext protokolliert werden.
 

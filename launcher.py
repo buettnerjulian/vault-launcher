@@ -1,6 +1,7 @@
 import ctypes as c
 from ctypes.wintypes import MSG, HWND
 import os
+import shutil
 import hashlib
 import json
 from dataclasses import asdict
@@ -105,8 +106,10 @@ class Launcher(QWidget):
         form.addWidget(QLabel("SAP GUI  ·  sapshcut.exe"))
         self.sap = self.pathfield(form, "sap", "SAP-Programm auswählen", "sapshcut.exe")
         if not self.sap.text():
-            for env in ("ProgramFiles", "ProgramFiles(x86)"):
-                path = Path(os.getenv(env, "")) / "SAP/FrontEnd/SAPgui/sapshcut.exe"
+            for env in ("ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"):
+                if not os.getenv(env):
+                    continue
+                path = Path(os.environ[env]) / "SAP/FrontEnd/SAPgui/sapshcut.exe"
                 if path.is_file():
                     self.sap.setText(str(path))
                     break
@@ -642,10 +645,24 @@ class Launcher(QWidget):
         line = self.table.currentItem()
         if line is None:
             return
+        item = line.login
+        executable = self.sap.text()
+        if item.sap and (not Path(executable).is_file() or Path(executable).name.lower() != "sapshcut.exe"):
+            # PATH is a hint for the picker, never an implicit recipient of credentials.
+            hint = shutil.which("sapshcut.exe") or os.getenv("ProgramFiles", "")
+            executable = QFileDialog.getOpenFileName(
+                self, "SAP GUI – installierte sapshcut.exe auswählen", hint, "SAP GUI (sapshcut.exe)")[0]
+            if not executable or Path(executable).name.lower() != "sapshcut.exe":
+                self.status.setText("Für den SAP-Start bitte die installierte sapshcut.exe in den Einstellungen auswählen.")
+                return
+            if self.pages.currentIndex() != 1 or self.table.currentItem() is not line:
+                return
+            self.sap.setText(executable)
+            self.settings.setValue("sap", executable)
         try:
-            vault.launch(line.login, self.sap.text(), self.pw.isChecked())
+            vault.launch(item, executable, self.pw.isChecked())
         except FileNotFoundError:
-            self.status.setText("sapshcut.exe fehlt. Über Sperren den Programmpfad prüfen.")
+            self.status.setText("sapshcut.exe fehlt. Bitte den Programmpfad in den Einstellungen prüfen.")
         except (ValueError, OSError):
             self.status.setText("Start fehlgeschlagen. Webadresse oder SAP-Zugangsdaten prüfen.")
         else:
