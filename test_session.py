@@ -19,7 +19,7 @@ class Session(unittest.TestCase):
                 # Exercise the actual startup command without writing to the registry.
                 self.startup_patch.stop()
                 user.startup(True)
-                self.assertIn(str(updater), reg.SetValueEx.call_args.args[-1])
+                self.assertIn(str(updater.resolve()), reg.SetValueEx.call_args.args[-1])
                 self.assertTrue(reg.SetValueEx.call_args.args[-1].endswith(" -Startup"))
 
     @classmethod

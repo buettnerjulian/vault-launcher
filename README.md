@@ -1,5 +1,24 @@
 # Tresorsuche für Windows x64
 
+## Private Installation über Scoop
+
+Auf diesem Rechner genügt der Startmenüeintrag **Tresorsuche** oder der Befehl `tresorsuche`. Die Scoop-Fassung prüft bei der Windows-Anmeldung vor dem Start der Tray-App auf neue Versionen, solange **Mit Windows starten** aktiviert ist. Die laufende Anwendung wird dabei nicht unterbrochen. Bei einem fehlgeschlagenen Abruf startet die vorhandene Installation, sofern sie verfügbar ist.
+
+Für einen weiteren Windows-PC mit Scoop, Git und GitHub CLI wird Lesezugriff auf das private Repository [buettnerjulian/vault-launcher](https://github.com/buettnerjulian/vault-launcher) benötigt. In PowerShell einmalig bei GitHub anmelden, falls noch nicht geschehen. Auch Git muss das private Repository über HTTPS lesen dürfen. Bei Bedarf Git mit `gh auth setup-git` einrichten.
+
+```powershell
+gh auth login --hostname github.com --git-protocol https --web
+scoop bucket add vault-launcher https://github.com/buettnerjulian/vault-launcher.git
+$root = if ($env:SCOOP) { $env:SCOOP } else { Join-Path $HOME 'scoop' }
+& "$root\buckets\vault-launcher\Install.ps1"
+```
+
+Zur manuellen Aktualisierung die App über das Tray-Menü beenden und die letzten beiden Zeilen erneut ausführen. Das Skript ruft den privaten Bucket ab und nutzt die GitHub-CLI-Anmeldung für den Download über Scoop. Die Anmeldedaten gehören weder in die Download-URL noch ins Manifest. Scoop prüft die SHA-256-Summe vor der Installation. Ein einfacher Aufruf von `scoop update tresorsuche` benötigt separat eingerichteten privaten GitHub-Zugriff für Scoop.
+
+Zum Entfernen die App beenden, dann `scoop uninstall tresorsuche` und bei Bedarf `scoop bucket rm vault-launcher` ausführen. Lokale Einstellungen und Profildaten bleiben erhalten. Zum Löschen gespeicherter Masterpasswörter vorher die automatische Entsperrung in den Einstellungen deaktivieren.
+
+## Portable Alternative
+
 **Tresorsuche.zip** vollständig in einen eigenen Benutzerordner entpacken und **Tresorsuche\Start.cmd** doppelklicken. Den Unterordner runtime mitkopieren. Er enthält Python, Qt, den KeePass-Leser und die Bitwarden-CLI 2026.11.0. Kein Setup, kein Scoop und keine Administratorrechte erforderlich. SAP GUI muss für SAP bereits installiert sein. Auf Firmenrechnern gelten die lokalen Ausführungsrichtlinien.
 
 ## Einrichten
@@ -51,5 +70,9 @@ Tests im Projektordner mit `.\.venv\Scripts\python.exe -m unittest -v` ausführe
 
 
 ## Für Entwickler
+
+Änderungen an Code oder Build-Dateien auf `main` starten [Windows release](https://github.com/buettnerjulian/vault-launcher/actions/workflows/release.yml). Der Workflow testet die App auf Windows x64, erstellt das ZIP, führt den Paket-Selbsttest aus und veröffentlicht ein privates GitHub-Release. Die Version hat das Format `1.0.Laufnummer.Versuch`. Anschließend aktualisiert der Bot `bucket/tresorsuche.json` auf `main`. Vor der nächsten Änderung mit `git pull --ff-only` synchronisieren. Reine Markdown- und Bucket-Änderungen lösen keinen neuen Build aus. Einen Build kann man auch in GitHub Actions mit **Run workflow** anstoßen.
+
+Nur vertrauenswürdigen Personen Schreibzugriff erteilen. Der Bucket liefert ausführbaren Code, darunter das Anmeldeskript. Die Prüfsumme verifiziert den Download anhand des Manifests aus demselben Repository. Die Windows-Pakete erhalten keine separate Codesignatur.
 
 Für einen neuen Build im Quellprojekt mit Python 3.14 x64 zunächst Setup.cmd und dann `.venv\Scripts\python.exe portable.py` ausführen. prepare.py prüft das Bitwarden-Archiv vor dem Entpacken per SHA-256. Für Updates der eingebetteten CLI die Version und den vertrauenswürdigen Hash aktualisieren und die Anwendung neu bauen. Der Aufruf `.\runtime\python.exe -B runtime\launcher.py --self-test` im entpackten Ordner testet eine temporäre KDBX-Datei, die Ergebnisliste und die CLI-Version ohne ein echtes Konto.
