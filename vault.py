@@ -22,6 +22,7 @@ class Login:
     uid: str = ""
     maxgui: bool = False
     language: str = ""
+    sysname: str = ""
 
     @property
     def target(self):
@@ -53,7 +54,14 @@ def login(source, title, user, urls, fields, secret):
         command = SAP_COMMAND.fullmatch(url)
         if not command:
             continue
-        for token in command["args"].split():
+        # A SAP Logon description can contain spaces even without quotes.
+        for token in re.split(r"\s+(?=-)", command["args"]):
+            if token.lower().startswith("-sysname="):
+                name = re.fullmatch(r'-sysname=("?)([\w .,:/()\-]+)\1', token, re.I)
+                if not name or not name[2].strip() or "sysname" in options:
+                    return None
+                options["sysname"] = name[2].strip()
+                continue
             if token.lower() == "-maxgui" and "maxgui" not in options:
                 options["maxgui"] = True
                 continue
@@ -76,7 +84,8 @@ def login(source, title, user, urls, fields, secret):
         sap = (sid.upper(), client)
     url = "" if sap else next((s for s in urls if website(s)), "")
     return Login(source, title or "(ohne Titel)", user or "", url, sap, (secret or "") if sap else "",
-                 maxgui=options.get("maxgui", False), language=options.get("l", "").upper())
+                 maxgui=options.get("maxgui", False), language=options.get("l", "").upper(),
+                 sysname=options.get("sysname", ""))
 
 
 def keepass(path, key, password):
@@ -84,6 +93,8 @@ def keepass(path, key, password):
     trash = db.recyclebin_group
     result = []
     for e in db.entries:
+        if not (e.url or "").strip():
+            continue
         parent = e.group
         while parent is not None and parent != trash:
             parent = parent.parentgroup
@@ -218,7 +229,7 @@ def synced_items(**env):
 
 def search(items, query):
     tokens = query.casefold().split()
-    return sorted((i for i in items if all(t in " ".join((i.title, i.user, i.source, i.target)).casefold()
+    return sorted((i for i in items if all(t in " ".join((i.title, i.user, i.source, i.target, i.sysname)).casefold()
                                           for t in tokens)),
                   key=lambda i: (not i.title.casefold().startswith(query.casefold()), i.title.casefold()))
 
@@ -239,6 +250,8 @@ def launch(item, executable, use_password):
             args.append("-pw=" + item.password)
         if item.language:
             args.append("-l=" + item.language)
+        if item.sysname:
+            args.append("-sysname=" + item.sysname)
         subprocess.Popen(args, shell=False)
     elif website(item.url):
         os.startfile(item.url)

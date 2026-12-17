@@ -63,7 +63,11 @@ Unterstütztes URL-Muster in KeePass und Vaultwarden, auch mit Anführungszeiche
 
 Auch die Kurzform ohne Pfad und Dateiendung funktioniert. Optional öffnet `-maxgui` das Fenster maximiert und `-l=DE` wählt die Sprache über einen zweibuchstabigen Code. Eine Webadresse ist dafür nicht erforderlich.
 
-    cmd://sapshcut -maxgui -system=Q40 -client=100 -user={USERNAME} -pw={PASSWORD} -l=DE
+    cmd://sapshcut -maxgui -system=Q40 -client=100 -user={USERNAME} -pw={PASSWORD} -l=DE -sysname=Beispiel Büro: Q40 (S/4HANA Entwicklung)
+
+Der optionale Systemname hinter `-sysname=` darf Leerzeichen enthalten. Er ist durchsuchbar und wird als einzelnes Argument an SAP GUI übergeben. Doppelte Anführungszeichen um den Namen sind optional.
+
+KeePass-Einträge mit leerem URL-Feld oder ausschließlich Leerzeichen werden auch bei vorhandenen SAP-Zusatzfeldern ausgeblendet. Ein SAP-Befehl im URL-Feld genügt. Für Vaultwarden bleibt die Anzeige unverändert.
 
 Fehlt der lokale Programmpfad, fragt die App beim ersten SAP-Start nach der installierten `sapshcut.exe` und speichert die Auswahl. Alternativ zwei benutzerdefinierte Textfelder SAP_SYSTEM und SAP_CLIENT für die Zuordnung anlegen. Die System-ID besteht aus drei Buchstaben oder Ziffern, der Mandant aus drei Ziffern. Benutzer und Passwort kommen aus den Standardfeldern. Andere Befehlsoptionen werden nicht unterstützt. KeePass-Feldreferenzen werden nicht aufgelöst.
 

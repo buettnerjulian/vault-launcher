@@ -33,6 +33,25 @@ class Test(unittest.TestCase):
         for language in ("D1", "DE;calc", "DEU", "{PASSWORD}"):
             self.assertIsNone(vault.login("Vaultwarden", "Demo", "demo", [uri[:-2] + language], {}, "dummy"))
 
+    def test_sap_system_name(self):
+        name = "Beispiel Büro: Q40 (S/4HANA Entwicklung)"
+        cmd = "cmd://sapshcut -maxgui -system=Q40 -client=100 -user={USERNAME} -pw={PASSWORD} -l=DE"
+        for value in (name, f'"{name}"'):
+            uri = cmd + " -sysname=" + value
+            entry = dict(login=dict(username="demo", password="dummy", uris=[dict(uri=uri)]))
+            item, = vault.vaultwarden_targets(entry)
+            self.assertEqual(item.target, "SAP GUI · Q40 / 100")
+            self.assertEqual(vault.search([item], "büro entwicklung"), [item])
+            with tempfile.TemporaryDirectory() as folder, patch("vault.subprocess.Popen") as start:
+                exe = Path(folder) / "sapshcut.exe"
+                exe.touch()
+                vault.launch(item, str(exe), True)
+                start.assert_called_once_with([str(exe), "-maxgui", "-system=Q40", "-client=100",
+                                               "-user=demo", "-pw=dummy", "-l=DE", "-sysname=" + name],
+                                              shell=False)
+        for value in ("", '""', '"Bad', "Test -sysname=Demo", "Demo -command=foo", "Demo & calc"):
+            self.assertIsNone(vault.login("KeePass", "", "", [cmd + " -sysname=" + value], {}, ""))
+
     def test_web_and_sap(self):
         web = "https://portal.example.org/login"
         for urls in ([web, CMD], [CMD, r"https\://portal.example.org/login", web]):
@@ -90,6 +109,10 @@ class Test(unittest.TestCase):
             db = create_database(str(name), password="demo")
             group = db.add_group(db.root_group, "SAP")
             db.add_entry(group, "Produktion", "demo", "fake&% z", url=CMD)
+            db.add_entry(group, "Leer", "demo", "fake")
+            blank = db.add_entry(group, "Leerzeichen", "demo", "fake", url="   ")
+            blank.set_custom_property("SAP_SYSTEM", "Q40")
+            blank.set_custom_property("SAP_CLIENT", "100")
             trash = db.add_entry(group, "Trash", "other", "test", url=CMD)
             db.trash_entry(trash)
             db.save()
