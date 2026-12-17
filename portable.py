@@ -52,7 +52,8 @@ def package(out, prefix, portable):
         out.write("packaging/Download.ps1", "Download.ps1")
     out.writestr(prefix + "runtime/python314._pth", ".\nLib\nDLLs\n")
     out.writestr(prefix + "Start.cmd", '@echo off\r\ncd /d "%~dp0runtime"\r\nstart "" "pythonw.exe" -B launcher.py\r\n')
-    out.write("README.md", prefix + "README.md")
+    for name in ("README.md", "LICENSE", "COPYING.LESSER", "THIRD_PARTY.md", "requirements.txt"):
+        out.write(name, prefix + name)
 
 
 if __name__ == "__main__":

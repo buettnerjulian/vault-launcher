@@ -3,13 +3,16 @@ $ErrorActionPreference = 'Stop'
 $appRoot = Split-Path $PSScriptRoot
 $current = Join-Path $appRoot 'current'
 $root = Split-Path (Split-Path $appRoot)
-$bucket = Join-Path $root 'buckets\privat'
 $oldPrompt = $env:GIT_TERMINAL_PROMPT
 $oldInteractive = $env:GCM_INTERACTIVE
 $previous = (Get-Item -LiteralPath $current).Target | Select-Object -First 1
 try {
     $env:GIT_TERMINAL_PROMPT = '0'
     $env:GCM_INTERACTIVE = 'never'
+    $installInfo = Get-Item -LiteralPath "$current\scoop-install.json","$current\install.json" -ErrorAction SilentlyContinue | Select-Object -First 1
+    $bucketName = (Get-Content -Raw -LiteralPath $installInfo.FullName | ConvertFrom-Json).bucket
+    if ($bucketName -notmatch '^[a-zA-Z0-9_-]+$') { throw 'Invalid Scoop bucket name' }
+    $bucket = Join-Path $root "buckets\$bucketName"
     $origin = git -C $bucket remote get-url origin
     if ($origin -ne 'https://github.com/buettnerjulian/scoop-bucket.git') { throw 'Unexpected bucket origin' }
     git -C $bucket -c http.lowSpeedLimit=100 -c http.lowSpeedTime=10 pull --ff-only origin main

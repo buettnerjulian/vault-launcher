@@ -1,0 +1,16 @@
+# Vault Launcher · licenses and source code
+
+Vault Launcher is distributed under the GNU General Public License, version 3 only, without warranty. See [LICENSE](LICENSE). This applies to the project's own code, including previously released versions. The old Scoop metadata label “Proprietary” is superseded by this notice. Third-party components retain their own licenses.
+
+For the matching application source and build scripts, use the **Source code** links on the [release page](https://github.com/buettnerjulian/vault-launcher/releases) of the installed tag. The historical artifact names include Tresorsuche.zip and VaultLauncher.zip. Build on Windows x64 with Python 3.14, the dependencies in requirements.txt and the .NET Framework C# compiler. See README.md, portable.py and the release workflow for the build steps.
+
+## Components and corresponding sources
+
+- **PyKeePass 4.2.0** is used under GPLv3. [Source distribution](https://pypi.org/project/pykeepass/4.2.0/#files).
+- **Qt 6.12.1, PySide6 Essentials and Shiboken6 6.12.1** are used as dynamically loaded libraries under LGPLv3. Copyright The Qt Company Ltd. and contributors. See [COPYING.LESSER](COPYING.LESSER) and [LICENSE](LICENSE). [Qt source archives](https://download.qt.io/archive/qt/6.12/6.12.1/submodules/) and [Qt for Python sources](https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.12.1-src/). The libraries are unmodified. You may replace the files in runtime/PySide6 and runtime/shiboken6 with compatible builds and reverse engineer for debugging modifications to these libraries. Use the extracted portable folder for local changes so that Scoop updates do not overwrite them.
+- **Bitwarden CLI OSS 2026.11.0** is a separate executable from Bitwarden Inc. and contributors. The portable archive includes the unmodified OSS binary. Scoop fetches the same binary from Bitwarden. [Corresponding sources and build scripts](https://github.com/bitwarden/clients/archive/refs/tags/cli-v2026.11.0.zip) and [license](https://github.com/bitwarden/clients/blob/cli-v2026.11.0/LICENSE.txt). The separate Bitwarden License directory is not used to build the OSS package.
+- **CPython 3.14** is distributed under the PSF license and the notices in runtime/LICENSE.txt. [CPython releases and source](https://www.python.org/downloads/source/). For the exact version, run `runtime\python.exe --version` in the extracted folder.
+- Other Python libraries include Argon2 bindings, cffi, Construct, importlib-metadata, lazy-importer, lxml, pycparser, PyCryptodome, PyOTP and zipp. Version pins are in [requirements.txt](requirements.txt). The distribution metadata in runtime/*.dist-info contains package versions, copyright and license information. Source archives are available via the **Download files** section for each matching version on [PyPI](https://pypi.org/).
+- Microsoft Visual C++ runtime components remain subject to the applicable Microsoft redistribution terms.
+
+The linked upstream sources correspond to the unmodified third-party distributions. If a link becomes unavailable, please report the component name and release tag via the project issue tracker. Never include vault data or credentials in a report.

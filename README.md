@@ -1,11 +1,13 @@
-# Tresorsuche für Windows x64
+# Vault Launcher für Windows x64
+
+Lokale Suche für KeePass und Vaultwarden mit globalem Shortcut, Browser- und SAP-GUI-Start. Vault Launcher steht unter [GPLv3](LICENSE) und nutzt unter anderem Qt und PySide6 unter LGPLv3. Siehe [Lizenzhinweise und Quellcode](THIRD_PARTY.md).
 
 ## Installation mit Scoop
 
-Einmal pro Windows-Konto den gemeinsamen privaten Bucket einrichten. Git und eine bei GitHub angemeldete GitHub CLI mit Leserechten für beide privaten Repositories sind erforderlich. Falls nötig zuerst `scoop install git gh`, `gh auth login --hostname github.com --git-protocol https --web` und `gh auth setup-git` ausführen.
+Voraussetzungen sind Windows x64, Scoop und Git (bei Bedarf mit `scoop install git` installieren). Der Download funktioniert ohne GitHub-Konto oder GitHub CLI. Den gemeinsamen Bucket einmal pro Windows-Konto einrichten.
 
 ```powershell
-scoop bucket add privat https://github.com/buettnerjulian/scoop-bucket.git
+scoop bucket add tools https://github.com/buettnerjulian/scoop-bucket.git
 ```
 
 Danach genügt für die Installation
@@ -14,7 +16,7 @@ Danach genügt für die Installation
 scoop install vault-launcher
 ```
 
-Über das Startmenü **Vault Launcher** oder mit `vault-launcher` starten. Beim ersten Start richtet die App den Autostart für das eigene Konto ein. Mit aktiviertem Autostart prüft die App bei jeder Windows-Anmeldung den Bucket **privat** auf Updates, bevor die Tray-App startet. Den Namen **privat** für diesen Bucket verwenden. Bei fehlender Verbindung startet die vorhandene Version, sofern sie verfügbar ist.
+Über das Startmenü **Vault Launcher** oder mit `vault-launcher` starten. Beim ersten Start richtet die App den Autostart für das eigene Konto ein. Mit aktiviertem Autostart prüft die App bei jeder Windows-Anmeldung den registrierten Bucket auf Updates, bevor die Tray-App startet. Eine bestehende Registrierung mit dem Namen **privat** bleibt nutzbar. Bei fehlender Verbindung startet die vorhandene Version, sofern sie verfügbar ist.
 
 Für ein manuelles Update die Anwendung im Infobereich beenden, dann `scoop update` und `scoop update vault-launcher` ausführen. Zum Entfernen nach dem Beenden `scoop uninstall vault-launcher` verwenden. Der gemeinsame Bucket kann für weitere Tools registriert bleiben.
 
@@ -80,7 +82,7 @@ Tests im Projektordner mit `.\.venv\Scripts\python.exe -m unittest -v` ausführe
 
 ## Für Entwickler
 
-Änderungen an Code oder Build-Dateien auf `main` starten [Windows release](https://github.com/buettnerjulian/vault-launcher/actions/workflows/release.yml). Der Workflow testet die App auf Windows x64, erstellt das ZIP, führt den Paket-Selbsttest aus und veröffentlicht ein privates GitHub-Release. Die Version hat das Format `1.0.Laufnummer.Versuch`. Danach schreibt ein eigener Job die Datei `bucket/vault-launcher.json` in den [privaten Scoop-Bucket](https://github.com/buettnerjulian/scoop-bucket). Die App wird über `gh release download` geladen und die Bitwarden-CLI direkt von Scoop. Das Manifest enthält für beide Downloads SHA-256-Prüfsummen. Für die portable Verwendung das vollständige Archiv `Tresorsuche.zip` wählen. `VaultLauncher.zip` ist der Teil für Scoop ohne die CLI.
+Änderungen an Code oder Build-Dateien auf `main` starten [Windows release](https://github.com/buettnerjulian/vault-launcher/actions/workflows/release.yml). Der Workflow testet die App auf Windows x64, erstellt das ZIP, führt den Paket-Selbsttest aus und veröffentlicht ein GitHub-Release. Die Version hat das Format `1.0.Laufnummer.Versuch`. Danach schreibt ein eigener Job die Datei `bucket/vault-launcher.json` in den [Scoop-Bucket](https://github.com/buettnerjulian/scoop-bucket). Die App wird direkt per HTTPS geladen und die Bitwarden-CLI direkt von Scoop. Das Manifest enthält für beide Downloads SHA-256-Prüfsummen. Für die portable Verwendung das vollständige Archiv `Tresorsuche.zip` wählen. `VaultLauncher.zip` ist der Teil für Scoop ohne die CLI.
 
 Der Schreibzugriff des Deploy-Keys im Actions-Secret `SCOOP_BUCKET_DEPLOY_KEY` umfasst das komplette Bucket-Repository. Nur vertrauenswürdigen Personen Schreibzugriff auf die Repositories erteilen. Windows-Pakete erhalten keine separate Codesignatur.
 

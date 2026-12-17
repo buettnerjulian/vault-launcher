@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   release:
-    if: github.ref == 'refs/heads/main' && github.event.repository.private
+    if: github.ref == 'refs/heads/main' && github.repository == 'buettnerjulian/vault-launcher'
     outputs:
       version: ${{ steps.publish.outputs.version }}
     runs-on: windows-2025
@@ -50,7 +50,7 @@ jobs:
           New-Item -ItemType Directory -Path scoop-test/runtime/vendor -Force
           Copy-Item vendor/bw.exe scoop-test/runtime/vendor/
           .\scoop-test\runtime\python.exe -B scoop-test\runtime\launcher.py --self-test
-      - name: Publish private release and Scoop manifest
+      - name: Publish release and Scoop manifest
         id: publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -60,7 +60,7 @@ jobs:
           $head = gh api "repos/$env:GITHUB_REPOSITORY/commits/main" --jq .sha
           if ($LASTEXITCODE) { exit 1 }
           if ($head -ne $env:GITHUB_SHA) { throw 'main changed during build' }
-          gh release create "v$version" Tresorsuche.zip VaultLauncher.zip vault-launcher.json --target $env:GITHUB_SHA --title "Tresorsuche $version" --notes "Windows x64 · $env:GITHUB_SHA"
+          gh release create "v$version" Tresorsuche.zip VaultLauncher.zip vault-launcher.json --target $env:GITHUB_SHA --title "Tresorsuche $version" --notes "Windows x64 · $env:GITHUB_SHA · GPLv3 · [Licenses and sources](https://github.com/$env:GITHUB_REPOSITORY/blob/$env:GITHUB_SHA/THIRD_PARTY.md)"
           if ($LASTEXITCODE) { exit 1 }
           "version=$version" >> $env:GITHUB_OUTPUT
 
@@ -76,7 +76,7 @@ jobs:
           repository: buettnerjulian/scoop-bucket
           ref: main
           ssh-key: ${{ secrets.SCOOP_BUCKET_DEPLOY_KEY }}
-      - name: Publish verified manifest to the shared private bucket
+      - name: Publish verified manifest to the shared bucket
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.release.outputs.version }}

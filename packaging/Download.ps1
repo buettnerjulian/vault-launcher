@@ -6,16 +6,25 @@ function Get-VaultLauncherPackage([version]$Release, [string]$Digest) {
     if ((Test-Path -LiteralPath $file) -and (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -eq $Digest) {
         return $file
     }
-    for ($attempt=1; $attempt -le 3; $attempt++) {
-        gh release download "v$Release" --repo buettnerjulian/vault-launcher --pattern VaultLauncher.zip --output "$file.part" --clobber
-        if (!$LASTEXITCODE) {
-            if ((Get-FileHash -LiteralPath "$file.part" -Algorithm SHA256).Hash -ne $Digest) {
-                throw 'Vault Launcher checksum mismatch'
+    $url = "https://github.com/buettnerjulian/vault-launcher/releases/download/v$Release/VaultLauncher.zip"
+    $part = "$file.$([guid]::NewGuid().ToString('N')).part"
+    $ProgressPreference = 'SilentlyContinue'
+    try {
+        for ($attempt=1; $attempt -le 3; $attempt++) {
+            try {
+                Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $part -TimeoutSec 120 -ErrorAction Stop
+                break
+            } catch {
+                if ($attempt -eq 3) { throw }
+                Start-Sleep -Seconds (2 * $attempt)
             }
-            Move-Item -LiteralPath "$file.part" -Destination $file -Force
-            return $file
         }
-        if ($attempt -lt 3) { Start-Sleep -Seconds (2 * $attempt) }
+        if ((Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash -ne $Digest) {
+            throw 'Vault Launcher checksum mismatch'
+        }
+        Move-Item -LiteralPath $part -Destination $file -Force
+        return $file
+    } finally {
+        if (Test-Path -LiteralPath $part) { Remove-Item -LiteralPath $part -Force }
     }
-    throw 'Private release unavailable. Check network and gh auth status.'
 }
