@@ -257,6 +257,8 @@ class Launcher(QWidget):
         self.show_shortcut()
         menu = QMenu(self)
         menu.addAction("Öffnen", self.reveal)
+        self.sap_result = menu.addAction("SAP Shortcut · noch nicht gestartet")
+        self.sap_result.setEnabled(False)
         self.sync_action = menu.addAction("Jetzt aktualisieren", self.sync_now)
         menu.addSection("Zuletzt erfolgreich aktualisiert")
         self.history_actions = {}
@@ -749,13 +751,35 @@ class Launcher(QWidget):
             self.sap.setText(executable)
             self.settings.setValue("sap", executable)
         try:
-            vault.launch(item, executable, self.pw.isChecked())
+            process = vault.launch(item, executable, self.pw.isChecked())
         except FileNotFoundError:
             self.status.setText("sapshcut.exe fehlt. Bitte den Programmpfad in den Einstellungen prüfen.")
         except (ValueError, OSError):
             self.status.setText("Start fehlgeschlagen. Webadresse oder SAP-Zugangsdaten prüfen.")
         else:
             self.dismiss()
+            if item.sap and process is not None and self.tray:
+                self.sap_result.setText("SAP Shortcut · gestartet")
+                self.sap_process = process
+                QTimer.singleShot(300, lambda: self.check_sap(process))
+
+    def check_sap(self, process, remaining=40):
+        if self.exiting or process is not self.sap_process:
+            return
+        code = process.poll()
+        if code is None:
+            if remaining:
+                QTimer.singleShot(500, lambda: self.check_sap(process, remaining - 1))
+            else:
+                self.sap_result.setText("SAP Shortcut · nach 20 s noch aktiv")
+                self.sap_process = None
+            return
+        self.sap_process = None
+        text = f"SAP Shortcut · Exitcode {code}"
+        self.sap_result.setText(text)
+        if code != 0:
+            self.status.setText(text)
+            self.tray.showMessage("Vault Launcher", text, QSystemTrayIcon.Warning)
 
 
 if __name__ == "__main__":

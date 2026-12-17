@@ -69,7 +69,9 @@ Auch die Kurzform ohne Pfad und Dateiendung funktioniert. Optional öffnet `-max
 
     cmd://sapshcut -maxgui -system=Q40 -client=100 -user={USERNAME} -pw={PASSWORD} -l=DE -sysname=Beispiel Büro: Q40 (S/4HANA Entwicklung)
 
-Der optionale Systemname hinter `-sysname=` darf Leerzeichen enthalten. Er ist durchsuchbar und wird als einzelnes Argument an SAP GUI übergeben. Doppelte Anführungszeichen um den Namen sind optional.
+Der optionale Systemname hinter `-sysname=` darf Leerzeichen enthalten. Er ist durchsuchbar und wird als einzelnes Argument in der Form `-sysname="Beispiel Büro: Q40 (S/4HANA Entwicklung)"` übergeben. In der Vorlage sind die Anführungszeichen optional.
+
+Nach dem Start zeigt das Tray-Menü bis zu 20 Sekunden lang den Prozessstatus von SAP Shortcut und bei rechtzeitiger Beendigung den Exitcode. Exitcode 0 bestätigt allein noch keine erfolgreiche Anmeldung am SAP-System. Bei Problemen auch prüfen, ob KeePass und Vault Launcher dieselbe Installation von `sapshcut.exe` nutzen.
 
 KeePass-Einträge mit leerem URL-Feld oder ausschließlich Leerzeichen werden auch bei vorhandenen SAP-Zusatzfeldern ausgeblendet. Ein SAP-Befehl im URL-Feld genügt. Für Vaultwarden bleibt die Anzeige unverändert.
 

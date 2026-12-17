@@ -1,6 +1,6 @@
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from pathlib import Path
 import launcher as ui
 import windows_user as user
@@ -8,6 +8,26 @@ from vault import Login
 
 
 class Session(unittest.TestCase):
+    def test_sap_status(self):
+        w = self.w
+        with patch.object(ui.QSystemTrayIcon, "show"):
+            w.start(True, None)
+        process = Mock()
+        process.poll.side_effect = [None, 7]
+        w.sap_process = process
+        with patch.object(w.tray, "showMessage") as notify, patch.object(ui.QTimer, "singleShot") as timer:
+            w.check_sap(process)
+            notify.assert_not_called()
+            timer.call_args.args[1]()
+            self.assertIn("Exitcode 7", w.sap_result.text())
+            notify.assert_called_once()
+            notify.reset_mock()
+            w.sap_process = Mock()
+            w.sap_process.poll.return_value = 0
+            w.check_sap(w.sap_process)
+            self.assertIn("Exitcode 0", w.sap_result.text())
+            notify.assert_not_called()
+
     def test_shortcut(self):
         from PySide6.QtGui import QKeyEvent
         w = self.w

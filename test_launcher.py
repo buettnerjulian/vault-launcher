@@ -1,4 +1,5 @@
 import json
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -24,8 +25,9 @@ class Test(unittest.TestCase):
             exe = Path(folder) / "sapshcut.exe"
             exe.touch()
             vault.launch(item, str(exe), True)
-            start.assert_called_once_with([str(exe), "-maxgui", "-system=Q40", "-client=100",
-                                           "-user=demo", "-pw=dummy", "-l=DE"], shell=False)
+            start.assert_called_once_with(subprocess.list2cmdline([str(exe)]) +
+                                          " -maxgui -system=Q40 -client=100 -user=demo -pw=dummy -l=DE",
+                                          executable=str(exe), shell=False, cwd=folder)
             vault.launch(item, str(exe), False)
             self.assertNotIn("-pw=dummy", start.call_args.args[0])
         for invalid in (" -maxgui", " -command=foo", " -l=EN", " & calc.exe"):
@@ -47,9 +49,12 @@ class Test(unittest.TestCase):
                 exe = Path(folder) / "sapshcut.exe"
                 exe.touch()
                 vault.launch(item, str(exe), True)
-                start.assert_called_once_with([str(exe), "-maxgui", "-system=Q40", "-client=100",
-                                               "-user=demo", "-pw=dummy", "-l=DE", "-sysname=" + name],
-                                              shell=False)
+                start.assert_called_once_with(subprocess.list2cmdline([str(exe)]) +
+                                              " -maxgui -system=Q40 -client=100 -user=demo -pw=dummy -l=DE" +
+                                              f' -sysname="{name}"', executable=str(exe), shell=False, cwd=folder)
+                vault.launch(item, str(exe), False)
+                self.assertNotIn("-pw=", start.call_args.args[0])
+                self.assertTrue(start.call_args.args[0].endswith(f' -sysname="{name}"'))
         for value in ("", '""', '"Bad', "Test -sysname=Demo", "Demo -command=foo", "Demo & calc"):
             self.assertIsNone(vault.login("KeePass", "", "", [cmd + " -sysname=" + value], {}, ""))
 
@@ -124,10 +129,11 @@ class Test(unittest.TestCase):
             exe.touch()
             with patch("vault.subprocess.Popen") as start:
                 vault.launch(item, str(exe), True)
-                start.assert_called_once_with([str(exe), "-system=PRD", "-client=100",
-                                               "-user=demo", "-pw=fake&% z"], shell=False)
+                start.assert_called_once_with(subprocess.list2cmdline([str(exe)]) +
+                                              ' -system=PRD -client=100 -user=demo "-pw=fake&% z"',
+                                              executable=str(exe), shell=False, cwd=folder)
                 vault.launch(item, str(exe), False)
-                self.assertEqual(len(start.call_args.args[0]), 4)
+                self.assertNotIn("-pw=", start.call_args.args[0])
 
     def test_urls(self):
         for url in ("javascript:alert(1)", "file:///test", "cmd://calc.exe", "https://x:y@site.org", "https://["):

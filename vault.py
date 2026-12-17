@@ -44,6 +44,7 @@ SAP_COMMAND = re.compile(
     r'^cmd://\s*(?P<quote>"?)(?:[^"\r\n]*[\\/])?sapshcut(?:\.exe)?(?P=quote)\s+(?P<args>.+)$',
     re.I,
 )
+SAP_NAME = re.compile(r'[\w .,:/()\-]+')
 
 
 def normalize_uri(value):
@@ -64,10 +65,12 @@ def login(source, title, user, urls, fields, secret):
         # A SAP Logon description can contain spaces even without quotes.
         for token in re.split(r"\s+(?=-)", command["args"]):
             if token.lower().startswith("-sysname="):
-                name = re.fullmatch(r'-sysname=("?)([\w .,:/()\-]+)\1', token, re.I)
-                if not name or not name[2].strip() or "sysname" in options:
+                name = token.split("=", 1)[1]
+                if name.startswith('"') and name.endswith('"'):
+                    name = name[1:-1]
+                if not SAP_NAME.fullmatch(name) or not name.strip() or "sysname" in options:
                     return None
-                options["sysname"] = name[2].strip()
+                options["sysname"] = name.strip()
                 continue
             if token.lower() == "-maxgui" and "maxgui" not in options:
                 options["maxgui"] = True
@@ -257,9 +260,17 @@ def launch(item, executable, use_password):
             args.append("-pw=" + item.password)
         if item.language:
             args.append("-l=" + item.language)
+        # Match KeePass's -sysname="..." placement on the raw Windows command line.
+        # Keep Windows argument escaping for credentials, never run a shell.
+        command = subprocess.list2cmdline(args)
         if item.sysname:
-            args.append("-sysname=" + item.sysname)
-        subprocess.Popen(args, shell=False)
+            if not SAP_NAME.fullmatch(item.sysname):
+                raise ValueError()
+            command += f' -sysname="{item.sysname}"'
+        process = subprocess.Popen(command, executable=str(path), shell=False, cwd=str(path.parent))
+        # The UI only needs the exit status. Do not retain credentials in Popen.args.
+        process.args = [str(path)]
+        return process
     elif website(item.url):
         os.startfile(item.url)
     else:
