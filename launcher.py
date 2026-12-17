@@ -259,7 +259,17 @@ class Launcher(QWidget):
         if not settings:
             self.cancel_settings()
         self.showNormal()
+        # A Windows SW_HIDE startup hint can swallow Qt's first show request.
+        # In that case Qt already thinks the window is visible.
+        if self.isVisible() and (not win.IsWindowVisible(self.handle) or win.IsIconic(self.handle)):
+            win.ShowWindow(self.handle, 9)  # SW_RESTORE
+        if not any(screen.availableGeometry().intersects(self.frameGeometry())
+                   for screen in QApplication.screens()):
+            screen = QApplication.primaryScreen()
+            if screen:
+                self.move(screen.availableGeometry().center() - self.rect().center())
         self.raise_()
+        self.activateWindow()
         win.SetForegroundWindow(self.handle)
         self.focus_input()
 
