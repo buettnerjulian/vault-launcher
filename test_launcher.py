@@ -36,8 +36,9 @@ class Test(unittest.TestCase):
     def test_sap_system_name(self):
         name = "Beispiel Büro: Q40 (S/4HANA Entwicklung)"
         cmd = "cmd://sapshcut -maxgui -system=Q40 -client=100 -user={USERNAME} -pw={PASSWORD} -l=DE"
-        for value in (name, f'"{name}"'):
-            uri = cmd + " -sysname=" + value
+        plain = cmd + " -sysname=" + name
+        for uri in (plain, cmd + f' -sysname="{name}"', f'"{plain}"'):
+            self.assertEqual(vault.login("KeePass", "", "", [uri], {}, "").sysname, name)
             entry = dict(login=dict(username="demo", password="dummy", uris=[dict(uri=uri)]))
             item, = vault.vaultwarden_targets(entry)
             self.assertEqual(item.target, "SAP GUI · Q40 / 100")

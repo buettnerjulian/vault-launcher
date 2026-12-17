@@ -46,8 +46,15 @@ SAP_COMMAND = re.compile(
 )
 
 
+def normalize_uri(value):
+    value = value.strip()
+    if value.startswith('"') and value.endswith('"') and value[1:7].lower() == "cmd://":
+        return value[1:-1].strip()
+    return value
+
+
 def login(source, title, user, urls, fields, secret):
-    urls = [s.strip() for s in urls if s]
+    urls = [normalize_uri(s) for s in urls if s]
     sap = ()
     options = {}
     for url in urls:
@@ -199,7 +206,7 @@ def vaultwarden_targets(entry):
     title = entry.get("name") or "(ohne Titel)"
     user = data.get("username") or ""
     uid = entry.get("id", "")
-    urls = [re.sub(r"^(https?|cmd)\\://", r"\1://", u["uri"].strip(), flags=re.I)
+    urls = [re.sub(r"^(https?|cmd)\\://", r"\1://", normalize_uri(u["uri"]), flags=re.I)
             for u in data.get("uris") or [] if u.get("uri")]
     web = next((url for url in urls if website(url)), "")
     if web:
