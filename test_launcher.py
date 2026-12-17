@@ -165,6 +165,7 @@ class Test(unittest.TestCase):
     def test_window(self):
         app = launcher.QApplication.instance() or launcher.QApplication([])
         w = launcher.Launcher()
+        self.addCleanup(w.exit_app)
         w.items = [vault.Login("Vaultwarden","Mail","demo","https://example.org"),
                    vault.Login("KeePass","SAP Demo","demo",sap=("PRD","100"))]
         w.pages.setCurrentIndex(1)

@@ -25,6 +25,8 @@ def check_first_open(trigger):
     app = ui.QApplication([])
     with tempfile.TemporaryDirectory() as folder:
         settings = ui.QSettings(str(Path(folder) / "test.ini"), ui.QSettings.IniFormat)
+        # A running user instance may already own the default shortcut.
+        settings.setValue("shortcut", "Ctrl+Shift+F23")
         with patch.object(ui, "QSettings", return_value=settings), \
                 patch.object(ui.windows_user, "startup"), \
                 patch.object(ui.QSystemTrayIcon, "show"), \
@@ -38,7 +40,8 @@ def check_first_open(trigger):
                     if trigger == "tray":
                         window.tray.activated.emit(ui.QSystemTrayIcon.Trigger)
                     elif trigger == "shortcut":
-                        ui.win.SendMessageW(window.handle, 0x0312, 1, 0)
+                        assert window.hot and window.sequence.toString() == "Ctrl+Shift+F23"
+                        ui.win.SendMessageW(window.handle, 0x0312, window.hot, 0)
                     else:
                         window.tray.contextMenu().actions()[0].trigger()
                     app.processEvents()

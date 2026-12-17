@@ -53,7 +53,11 @@ Bei Fehlern zeigt die App einen Hinweis und behält die letzten Einträge der be
 
 ## Bedienung
 
-**Strg + Alt + K** holt die Suche in den Vordergrund, solange die Anwendung läuft. Mehrere Wörter kombinieren, etwa **prd 100**. Durchsucht werden Titel, Benutzername, Domain, Quelle, SAP-System und Mandant. Die ersten 100 Treffer erscheinen. Mit ↑ und ↓ auswählen, mit Enter oder Doppelklick öffnen. Esc oder das Schließen des Fensters blendet die Anwendung aus. **Beenden** beendet sie. Ist der Shortcut belegt, bleibt die Bedienung über das Symbol im Infobereich möglich.
+**Strg + Alt + J** öffnet standardmäßig die Suche. Zum Ändern über das Tray-Symbol **Einstellungen** öffnen, in **Globaler Shortcut** klicken, die gewünschte Kombination drücken und **Shortcut übernehmen** wählen. Die Änderung gilt sofort und bleibt nach einem Neustart erhalten. Offene Tresore bleiben entsperrt. Zum Deaktivieren das Feld leeren und übernehmen.
+
+Für Buchstaben, Ziffern, Leertaste und Navigationstasten mindestens Strg, Alt oder die Windows-Taste verwenden. Umschalt ist zusätzlich möglich. Funktionstasten außer F12 sind auch einzeln erlaubt. Wenn Windows die neue Kombination ablehnt, bleibt der bisherige Shortcut aktiv. Das Tray-Symbol zeigt den aktuellen Status.
+
+Mehrere Wörter kombinieren, etwa **prd 100**. Durchsucht werden Titel, Benutzername, Domain, Quelle, SAP-System und Mandant. Die ersten 100 Treffer erscheinen. Mit ↑ und ↓ auswählen, mit Enter oder Doppelklick öffnen. Esc oder das Schließen des Fensters blendet die Anwendung aus. **Beenden** beendet sie.
 
 ## SAP und Webseiten
 

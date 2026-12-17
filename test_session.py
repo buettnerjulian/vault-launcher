@@ -8,6 +8,47 @@ from vault import Login
 
 
 class Session(unittest.TestCase):
+    def test_shortcut(self):
+        from PySide6.QtGui import QKeyEvent
+        w = self.w
+        with patch.object(ui.QSystemTrayIcon, "show"):
+            w.start(True, None)
+        self.save(True, False)
+        original = dict(w.sessions)
+        with patch.object(w, "showNormal"), patch.object(w, "raise_"):
+            w.configure()
+        for kind in (ui.QEvent.KeyPress, ui.QEvent.KeyRelease):
+            self.app.sendEvent(w.shortcut, QKeyEvent(kind, ui.Qt.Key_F9,
+                                                    ui.Qt.ControlModifier | ui.Qt.ShiftModifier))
+        self.assertEqual(w.shortcut.keySequence().toString(), "Ctrl+Shift+F9")
+        self.assertTrue(w.apply_shortcut(), w.status.text())
+        self.assertEqual(self.store.value("shortcut"), "Ctrl+Shift+F9")
+        self.assertIn("Strg+Shift+F9", w.tray.toolTip())
+        self.assertEqual(w.sessions, original)
+        active = w.hot
+        w.shortcut.setKeySequence(ui.QKeySequence("J"))
+        self.assertFalse(w.apply_shortcut())
+        w.shortcut.setKeySequence(ui.QKeySequence("Ctrl+Alt+9"))
+        with patch.object(ui.win, "RegisterHotKey", return_value=0):
+            w.unlock.click()
+        self.assertIn("belegt", w.status.text())
+        self.assertEqual(w.hot, active)
+        self.assertEqual(w.sessions, original)
+        w.cancel.click()
+        self.assertEqual(w.shortcut.keySequence().toString(), "Ctrl+Shift+F9")
+        with patch.object(w, "reveal") as show:
+            ui.win.SendMessageW(w.handle, 0x312, active, 0)
+            show.assert_called_once()
+        w.exit_app()
+        other = ui.Launcher()
+        self.addCleanup(other.exit_app)
+        self.assertTrue(other.hot)
+        self.assertEqual(other.sequence.toString(), "Ctrl+Shift+F9")
+        other.shortcut.clear()
+        self.assertTrue(other.apply_shortcut())
+        self.assertFalse(other.hot)
+        self.assertEqual(self.store.value("shortcut"), "")
+
     def test_sap_picker(self):
         w = self.w
         w.sap.clear()

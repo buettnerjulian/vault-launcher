@@ -12,15 +12,46 @@ from concurrent.futures import ThreadPoolExecutor
 from PySide6.QtCore import Qt, QTimer, QSettings, QEvent
 from PySide6.QtWidgets import (QApplication, QWidget, QLabel, QLineEdit, QPushButton,
     QVBoxLayout, QHBoxLayout, QCheckBox, QFileDialog, QTreeWidget, QTreeWidgetItem,
-    QHeaderView, QStackedWidget)
+    QHeaderView, QStackedWidget, QKeySequenceEdit)
 from PySide6.QtWidgets import QSystemTrayIcon, QMenu
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import QIcon, QKeySequence
 import windows_user
 import vault
 
 win = c.windll.user32
 wts = c.windll.wtsapi32
 pool = ThreadPoolExecutor(2)
+DEFAULT_SHORTCUT = "Ctrl+Alt+J"
+
+
+def windows_shortcut(sequence):
+    if sequence.count() != 1:
+        return None
+    chord = sequence[0]
+    key, mods = chord.key(), chord.keyboardModifiers()
+    flags = sum(bit for modifier, bit in ((Qt.AltModifier, 1), (Qt.ControlModifier, 2),
+                                         (Qt.ShiftModifier, 4), (Qt.MetaModifier, 8))
+                if mods & modifier)
+    if key == Qt.Key_F12:
+        return None
+    if mods & Qt.KeypadModifier:
+        if flags & (1 | 2 | 8) and Qt.Key_0 <= key <= Qt.Key_9:
+            return flags | 0x4000, 0x60 + int(key) - int(Qt.Key_0)
+        return None
+    if Qt.Key_F1 <= key <= Qt.Key_F24:
+        vk = 0x70 + int(key) - int(Qt.Key_F1)
+    elif not flags & (1 | 2 | 8):
+        return None  # Never take over ordinary typing or Shift + letter.
+    elif Qt.Key_A <= key <= Qt.Key_Z or Qt.Key_0 <= key <= Qt.Key_9:
+        vk = int(key)
+    else:
+        vk = {Qt.Key_Space: 0x20, Qt.Key_PageUp: 0x21, Qt.Key_PageDown: 0x22,
+              Qt.Key_End: 0x23, Qt.Key_Home: 0x24, Qt.Key_Left: 0x25, Qt.Key_Up: 0x26,
+              Qt.Key_Right: 0x27, Qt.Key_Down: 0x28, Qt.Key_Insert: 0x2D,
+              Qt.Key_Delete: 0x2E, Qt.Key_Return: 0x0D, Qt.Key_Backspace: 0x08}.get(key)
+        if not vk:
+            return None
+    return flags | 0x4000, vk  # MOD_NOREPEAT
 
 
 def initial_read(source, *args):
@@ -75,7 +106,8 @@ class Launcher(QWidget):
         outer.setContentsMargins(22, 18, 22, 18)
         title = QLabel("Tresorsuche")
         title.setStyleSheet("font-size:23px;font-weight:600")
-        row(outer, title, QLabel("Strg + Alt + K"), button("Sperren", self.lock),
+        self.shortcut_label = QLabel()
+        row(outer, title, self.shortcut_label, button("Sperren", self.lock),
             button("Beenden", self.exit_app))
         self.pages = QStackedWidget()
         outer.addWidget(self.pages)
@@ -83,6 +115,11 @@ class Launcher(QWidget):
         self.pages.addWidget(setup)
         self.pages.addWidget(main)
         form = QVBoxLayout(setup)
+        self.shortcut = QKeySequenceEdit()
+        self.shortcut.setMaximumSequenceLength(1)
+        self.shortcut.setClearButtonEnabled(True)
+        self.shortcut.setToolTip("Kombination drücken oder zum Deaktivieren leeren")
+        row(form, QLabel("Globaler Shortcut"), self.shortcut, button("Shortcut übernehmen", self.apply_shortcut))
         self.kp = QCheckBox("KeePass")
         self.kp.setChecked(self.settings.value("kp", False, bool))
         form.addWidget(self.kp)
@@ -148,12 +185,50 @@ class Launcher(QWidget):
         self.status.setWordWrap(True)
         outer.addWidget(self.status)
         self.handle = HWND(int(self.winId()))
-        self.hot = win.RegisterHotKey(self.handle, 1, 0x4003, ord("K"))
+        self.hot = 0
+        self.sequence = QKeySequence(self.settings.value("shortcut", DEFAULT_SHORTCUT, str))
+        self.shortcut.setKeySequence(self.sequence)
+        binding = windows_shortcut(self.sequence)
+        if binding and win.RegisterHotKey(self.handle, 1, *binding):
+            self.hot = 1
+        self.show_shortcut()
         self.watch = wts.WTSRegisterSessionNotification(self.handle, 0)
-        if not self.hot:
-            title.setText("Strg + Alt + K belegt")
         if not self.watch:
             self.status.setText("Windows-Sitzungssperre nicht verfügbar. Bitte manuell sperren.")
+
+    def show_shortcut(self):
+        text = self.sequence.toString().replace("Ctrl+", "Strg+").replace("Meta+", "Win+")
+        if not self.hot:
+            text = text + " nicht verfügbar" if text else "Shortcut deaktiviert"
+        self.shortcut_label.setText(text)
+        if self.tray:
+            self.tray.setToolTip("Tresorsuche · " + text)
+
+    def apply_shortcut(self):
+        sequence = self.shortcut.keySequence()
+        if sequence == self.sequence and self.hot:
+            self.status.setText("Shortcut bereits aktiv.")
+            return True
+        new_id = 0
+        if not sequence.isEmpty():
+            binding = windows_shortcut(sequence)
+            if not binding:
+                self.status.setText("Bitte Strg, Alt oder Win mit Buchstabe, Zahl oder Leertaste kombinieren "
+                                    "oder eine Funktionstaste außer F12 wählen.")
+                return False
+            # Keep the active shortcut until Windows accepts the replacement.
+            new_id = 2 if self.hot == 1 else 1
+            if not win.RegisterHotKey(self.handle, new_id, *binding):
+                self.status.setText("Shortcut belegt oder von Windows reserviert. Bitte eine andere Kombination wählen.")
+                return False
+        if self.hot:
+            win.UnregisterHotKey(self.handle, self.hot)
+        self.hot, self.sequence = new_id, sequence
+        self.settings.setValue("shortcut", sequence.toString())
+        self.settings.sync()
+        self.show_shortcut()
+        self.status.setText("Shortcut gespeichert." if new_id else "Shortcut deaktiviert. Öffnen über das Tray-Symbol.")
+        return True
 
     def update_startup(self, enabled):
         if self.editing is not None:
@@ -179,7 +254,7 @@ class Launcher(QWidget):
         QApplication.instance().setWindowIcon(icon)
         self.setWindowIcon(icon)
         self.tray = QSystemTrayIcon(icon, self)
-        self.tray.setToolTip("Tresorsuche · Strg + Alt + K")
+        self.show_shortcut()
         menu = QMenu(self)
         menu.addAction("Öffnen", self.reveal)
         self.sync_action = menu.addAction("Jetzt aktualisieren", self.sync_now)
@@ -291,6 +366,7 @@ class Launcher(QWidget):
         self.unlock.setText("Speichern und entsperren")
 
     def cancel_settings(self):
+        self.shortcut.setKeySequence(self.sequence)
         if self.editing is None:
             return
         for widget, value in self.editing.items():
@@ -362,7 +438,7 @@ class Launcher(QWidget):
 
     def nativeEvent(self, kind, message):
         msg = MSG.from_address(int(message))
-        if msg.message == 0x312:
+        if msg.message == 0x312 and self.hot and msg.wParam == self.hot:
             self.reveal()
             return True, 0
         if msg.message == 0x2B1 and msg.wParam in (2, 4, 7):
@@ -390,7 +466,8 @@ class Launcher(QWidget):
         else:
             self.lock()
             if self.hot:
-                win.UnregisterHotKey(self.handle, 1)
+                win.UnregisterHotKey(self.handle, self.hot)
+                self.hot = 0
             if self.watch:
                 wts.WTSUnRegisterSessionNotification(self.handle)
             event.accept()
@@ -458,6 +535,8 @@ class Launcher(QWidget):
 
     def load(self, checked=False, *, automatic=False):
         if self.pending.keys() - self.sessions.keys() or self.suspended is not None:
+            return
+        if not automatic and self.shortcut.keySequence() != self.sequence and not self.apply_shortcut():
             return
         if self.editing is not None:
             if automatic:
