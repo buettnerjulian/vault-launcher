@@ -3,13 +3,14 @@ from ctypes.wintypes import MSG, HWND
 import os
 import shutil
 import hashlib
+import html
 import json
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 
-from PySide6.QtCore import Qt, QTimer, QSettings, QEvent
+from PySide6.QtCore import Qt, QTimer, QSettings, QEvent, QMimeData
 from PySide6.QtWidgets import (QApplication, QWidget, QLabel, QLineEdit, QPushButton,
     QVBoxLayout, QHBoxLayout, QCheckBox, QFileDialog, QTreeWidget, QTreeWidgetItem,
     QHeaderView, QStackedWidget, QKeySequenceEdit)
@@ -22,6 +23,8 @@ win = c.windll.user32
 wts = c.windll.wtsapi32
 pool = ThreadPoolExecutor(2)
 DEFAULT_SHORTCUT = "Ctrl+Alt+J"
+PRIVATE_CLIPBOARD = 'application/x-qt-windows-mime;value="ExcludeClipboardContentFromMonitorProcessing"'
+COPY_SECONDS = 30
 
 
 def windows_shortcut(sequence):
@@ -76,7 +79,7 @@ class Launcher(QWidget):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Vault Launcher")
-        self.resize(740, 480)
+        self.resize(850, 480)
         self.settings = QSettings("Tresorsuche", "Launcher")
         self.tray = None
         self.manual = False
@@ -100,6 +103,9 @@ class Launcher(QWidget):
         self.exiting = False
         self.idle = QTimer(self, singleShot=True, interval=300000)
         self.idle.timeout.connect(self.lock)
+        self.clipboard_token = None
+        self.clipboard_timer = QTimer(self, singleShot=True, interval=COPY_SECONDS * 1000)
+        self.clipboard_timer.timeout.connect(self.clear_copied_password)
         self.poll = QTimer(self, interval=100)
         self.poll.timeout.connect(self.collect)
         outer = QVBoxLayout(self)
@@ -177,10 +183,17 @@ class Launcher(QWidget):
         self.table = QTreeWidget()
         self.table.setHeaderLabels(["Eintrag", "Benutzer", "Ziel", "Quelle"])
         self.table.setRootIsDecorated(False)
-        self.table.header().setSectionResizeMode(QHeaderView.Stretch)
+        self.table.header().setStretchLastSection(False)
+        self.table.header().setSectionResizeMode(2, QHeaderView.Stretch)
+        for column, width in ((0, 170), (1, 145), (3, 110)):
+            self.table.setColumnWidth(column, width)
         self.table.itemActivated.connect(self.open_item)
         content.addWidget(self.table)
-        content.addWidget(QLabel("↑ ↓  Auswählen     ↵  Öffnen     Esc  Ausblenden     •     Sperren über das Tray-Menü"))
+        self.copy_button = button("Passwort kopieren  (Strg+Umschalt+C)", self.copy_password)
+        self.copy_button.setShortcut(QKeySequence("Ctrl+Shift+C"))
+        self.copy_button.setEnabled(False)
+        self.table.currentItemChanged.connect(self.update_copy_button)
+        row(content, QLabel("↑ ↓  Auswählen     ↵  Öffnen     Esc  Ausblenden"), self.copy_button)
         self.status = QLabel()
         self.status.setWordWrap(True)
         outer.addWidget(self.status)
@@ -367,6 +380,9 @@ class Launcher(QWidget):
         self.cancel.hide()
         self.unlock.setText("Speichern und entsperren")
 
+    def target_count(self):
+        return "1 Ziel" if len(self.items) == 1 else f"{len(self.items)} Ziele"
+
     def cancel_settings(self):
         self.shortcut.setKeySequence(self.sequence)
         if self.editing is None:
@@ -381,7 +397,7 @@ class Launcher(QWidget):
         self.finish_settings()
         self.pages.setCurrentIndex(1)
         self.refresh(preserve=True)
-        self.status.setText(" · ".join([f"{len(self.items)} Einträge", *self.sync_errors.values()]))
+        self.status.setText(" · ".join([self.target_count(), *self.sync_errors.values()]))
         self.focus_input()
 
     def suspend(self):
@@ -511,6 +527,7 @@ class Launcher(QWidget):
         self.status.setText("Manuell gesperrt. Zum Entsperren Masterpasswort erneut eingeben.")
 
     def clear_session(self):
+        self.clear_copied_password()
         self.cancel_settings()
         self.suspended = None
         self.manual_sync.clear()
@@ -623,7 +640,7 @@ class Launcher(QWidget):
             self.pages.setCurrentIndex(1)
             self.refresh(preserve=True)
             self.focus_input()
-            self.status.setText(" ".join(self.errors) or f"{len(self.items)} Einträge")
+            self.status.setText(" ".join(self.errors) or self.target_count())
             if not self.auto.isChecked():
                 self.idle.start()
             else:
@@ -702,7 +719,7 @@ class Launcher(QWidget):
             self.tray.showMessage("Tresorsuche", "\n".join(report))
         if self.editing is not None:
             return
-        summary = f"{len(self.items)} Einträge"
+        summary = self.target_count()
         if self.pending:
             summary += " · Lade " + ", ".join(self.pending)
         self.status.setText(" · ".join([summary, *self.errors, *self.sync_errors.values()]))
@@ -722,15 +739,60 @@ class Launcher(QWidget):
             self.idle.start()
         current = None
         for item in vault.search(self.items, self.query.text())[:100]:
-            line = QTreeWidgetItem([item.title, item.user, item.target, item.source])
+            target = item.display_target
+            line = QTreeWidgetItem([item.title, item.user, target, item.source])
+            line.setToolTip(2, "<qt>" + html.escape(target) + "</qt>")
             line.login = item
             self.table.addTopLevelItem(line)
             if previous and item.source == previous.source and (
-                    (item.uid and item.uid == previous.uid and bool(item.sap) == bool(previous.sap))
+                    (item.uid and item.uid == previous.uid and item.target_key == previous.target_key)
                     or item == previous):
                 current = line
         if self.table.topLevelItemCount():
             self.table.setCurrentItem(current or self.table.topLevelItem(0))
+
+    def update_copy_button(self, line, _previous):
+        self.copy_button.setEnabled(bool(line and line.login.protected_password))
+
+    def copy_password(self):
+        line = self.table.currentItem()
+        if self.pages.currentIndex() != 1 or not line or not line.login.protected_password:
+            return
+        data = QMimeData()
+        try:
+            data.setText(line.login.reveal_password())
+        except (OSError, ValueError):
+            self.status.setText("Passwort konnte nicht entschlüsselt werden.")
+            return
+        # A fresh marker identifies this copy without retaining or reading back the password.
+        token = os.urandom(16)
+        data.setData(PRIVATE_CLIPBOARD, token)
+        clipboard = QApplication.clipboard()
+        clipboard.setMimeData(data)
+        if not self.owns_password(clipboard, token):
+            self.status.setText("Passwort konnte nicht kopiert werden.")
+            return
+        self.clipboard_token = token
+        self.clipboard_timer.start()
+        if not self.auto.isChecked():
+            self.idle.start()
+        self.status.setText(f"Passwort kopiert · Zwischenablage wird nach {COPY_SECONDS} Sekunden geleert.")
+
+    @staticmethod
+    def owns_password(clipboard, token):
+        data = clipboard.mimeData() if clipboard.ownsClipboard() else None
+        return data is not None and bytes(data.data(PRIVATE_CLIPBOARD)) == token
+
+    def clear_copied_password(self):
+        if self.clipboard_token is None:
+            return
+        self.clipboard_timer.stop()
+        clipboard = QApplication.clipboard()
+        if self.owns_password(clipboard, self.clipboard_token):
+            clipboard.clear()
+        self.clipboard_token = None
+        if self.status.text().startswith("Passwort kopiert"):
+            self.status.setText(self.target_count())
 
     def open_item(self, *_):
         line = self.table.currentItem()
@@ -793,6 +855,7 @@ if __name__ == "__main__":
             border-radius:5px;padding:6px;selection-background-color:#175c78}
         QPushButton {background:#244262;border:0;border-radius:5px;padding:7px 12px}
         QPushButton:hover {background:#315880}
+        QPushButton:disabled {background:#1d2b40;color:#91a5bd}
         QTreeWidget::item {padding:6px}
         QTreeWidget::item:selected {background:#175c78;color:white}
     """)

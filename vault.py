@@ -3,9 +3,9 @@ import os
 import re
 import hashlib
 import subprocess
-from dataclasses import dataclass, field
+from dataclasses import InitVar, dataclass, field, replace
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from pykeepass import PyKeePass
 import windows_user
@@ -18,15 +18,38 @@ class Login:
     user: str
     url: str = ""
     sap: tuple = ()
-    password: str = field(default="", repr=False)
+    password: InitVar[str] = ""
     uid: str = ""
     maxgui: bool = False
     language: str = ""
     sysname: str = ""
+    protected_password: str = field(default="", repr=False)
+    web_number: int = 0
+
+    def __post_init__(self, password):
+        if password:
+            self.protected_password = windows_user.transform(password.encode(), "VaultLauncher/Entry").hex()
+
+    def reveal_password(self):
+        if not self.protected_password:
+            return ""
+        return windows_user.transform(bytes.fromhex(self.protected_password), "VaultLauncher/Entry", True).decode()
+
+    @property
+    def target_key(self):
+        return self.url, self.sap, self.sysname, self.language, self.maxgui
 
     @property
     def target(self):
         return "SAP GUI · " + " / ".join(self.sap) if self.sap else urlsplit(self.url).netloc or "Keine Webadresse"
+
+    @property
+    def display_target(self):
+        if self.url:
+            # Keep query parameters and fragments out of the results and tooltips.
+            address = self.url.partition("#")[0].partition("?")[0]
+            return f"{self.web_number} · {address}" if self.web_number else address
+        return " · ".join(filter(None, (self.target, self.sysname, self.language, "maxgui" if self.maxgui else "")))
 
 
 def website(url):
@@ -49,53 +72,95 @@ SAP_NAME = re.compile(r'[\w .,:/()\-]+')
 
 def normalize_uri(value):
     value = value.strip()
+    value = re.sub(r'^("?(?:https?|cmd))\\://', r"\1://", value, flags=re.I)
     if value.startswith('"') and value.endswith('"') and value[1:7].lower() == "cmd://":
         return value[1:-1].strip()
     return value
 
 
-def login(source, title, user, urls, fields, secret):
-    urls = [normalize_uri(s) for s in urls if s]
-    sap = ()
+def sap_options(args):
     options = {}
-    for url in urls:
-        command = SAP_COMMAND.fullmatch(url)
+    # A standalone dash can be part of an unquoted SAP Logon description.
+    for token in re.split(r"\s+(?=-\S)", args):
+        sysname = re.fullmatch(r"-sysname(?:\s*=\s*|\s+)(.+)", token, re.I)
+        if sysname:
+            name = sysname[1]
+            if name.startswith('"') and name.endswith('"'):
+                name = name[1:-1]
+            if not SAP_NAME.fullmatch(name) or not name.strip() or "sysname" in options:
+                return None
+            options["sysname"] = name.strip()
+            continue
+        if token.lower() == "-maxgui" and "maxgui" not in options:
+            options["maxgui"] = True
+            continue
+        match = re.fullmatch(r'-(system|client|user|pw|l)=("?)([\w{}]+)\2', token, re.I)
+        if not match or match[1].lower() in options:
+            return None
+        options[match[1].lower()] = match[3]
+    if "l" in options and not re.fullmatch("[a-zA-Z]{2}", options["l"]):
+        return None
+    if (options.get("user", "").upper() != "{USERNAME}" or
+            options.get("pw", "").upper() != "{PASSWORD}"):
+        return None
+    return options
+
+
+def sap_target(sid, client):
+    if re.fullmatch("[A-Za-z0-9]{3}", sid or "") and re.fullmatch("[0-9]{3}", client or ""):
+        return sid.upper(), client
+    return ()
+
+
+def login_targets(source, title, user, urls, fields, secret, uid=""):
+    base = Login(source, title or "(ohne Titel)", user or "", password=secret, uid=uid)
+    websites = {}
+    shortcuts = {}
+    has_command = False
+    for value in urls:
+        if not value:
+            continue
+        url = normalize_uri(value)
+        if website(url):
+            websites[url] = replace(base, url=url)
+            continue
+        if not url.lower().startswith("cmd://"):
+            continue
+        command = SAP_COMMAND.fullmatch(unquote(url))
         if not command:
             continue
-        # A SAP Logon description can contain spaces even without quotes.
-        for token in re.split(r"\s+(?=-)", command["args"]):
-            if token.lower().startswith("-sysname="):
-                name = token.split("=", 1)[1]
-                if name.startswith('"') and name.endswith('"'):
-                    name = name[1:-1]
-                if not SAP_NAME.fullmatch(name) or not name.strip() or "sysname" in options:
-                    return None
-                options["sysname"] = name.strip()
-                continue
-            if token.lower() == "-maxgui" and "maxgui" not in options:
-                options["maxgui"] = True
-                continue
-            match = re.fullmatch(r'-(system|client|user|pw|l)=("?)([\w{}]+)\2', token, re.I)
-            if not match or match[1].lower() in options:
-                return None
-            options[match[1].lower()] = match[3]
-        if "l" in options and not re.fullmatch("[a-zA-Z]{2}", options["l"]):
-            return None
-        sid, client = options.get("system", ""), options.get("client", "")
-        if (options.get("user", "").upper() != "{USERNAME}" or
-                options.get("pw", "").upper() != "{PASSWORD}"):
-            return None
-        break
-    else:
+        has_command = True
+        options = sap_options(command["args"])
+        if not options:
+            continue
+        sap = sap_target(options.get("system"), options.get("client"))
+        if sap:
+            item = replace(base, sap=sap, maxgui=options.get("maxgui", False),
+                           language=options.get("l", "").upper(), sysname=options.get("sysname", ""))
+            shortcuts[item.target_key] = item
+    # Custom fields apply only when no SAP shortcut was supplied.
+    if not has_command:
         sid, client = fields.get("SAP_SYSTEM"), fields.get("SAP_CLIENT")
-    if sid is not None or client is not None:
-        if not re.fullmatch("[A-Za-z0-9]{3}", sid or "") or not re.fullmatch("[0-9]{3}", client or ""):
-            return None
-        sap = (sid.upper(), client)
-    url = "" if sap else next((s for s in urls if website(s)), "")
-    return Login(source, title or "(ohne Titel)", user or "", url, sap, (secret or "") if sap else "",
-                 maxgui=options.get("maxgui", False), language=options.get("l", "").upper(),
-                 sysname=options.get("sysname", ""))
+        sap = sap_target(sid, client)
+        if sap:
+            item = replace(base, sap=sap)
+            shortcuts[item.target_key] = item
+        elif not websites and sid is None and client is None:
+            yield base
+    if len(websites) > 1:
+        by_address = {}
+        for item in websites.values():
+            by_address.setdefault(item.display_target, []).append(item)
+        for group in by_address.values():
+            if len(group) > 1:
+                for number, item in enumerate(group, 1):
+                    item.web_number = number
+    yield from websites.values()
+    yield from shortcuts.values()
+
+
+def login(source, title, user, urls, fields, secret):
+    return next(login_targets(source, title, user, urls, fields, secret), None)
 
 
 def keepass(path, key, password):
@@ -110,10 +175,10 @@ def keepass(path, key, password):
             parent = parent.parentgroup
         if parent is not None:
             continue
-        item = login("KeePass", e.title, e.username, [e.url], e.custom_properties, e.password)
-        if item:
-            item.uid = str(e.uuid)
-            result.append(item)
+        fields = e.custom_properties
+        urls = [e.url] + [value for key, value in fields.items()
+                          if re.fullmatch(r"(?:KP2A_)?URL(?:[ _-]?\d+)?", key, re.I)]
+        result.extend(login_targets("KeePass", e.title, e.username, urls, fields, e.password, str(e.uuid)))
     return result
 
 
@@ -206,21 +271,10 @@ def bitwarden_session(password, server, email, otp=""):
 
 def vaultwarden_targets(entry):
     data = entry["login"]
-    title = entry.get("name") or "(ohne Titel)"
-    user = data.get("username") or ""
-    uid = entry.get("id", "")
-    urls = [re.sub(r"^(https?|cmd)\\://", r"\1://", normalize_uri(u["uri"]), flags=re.I)
-            for u in data.get("uris") or [] if u.get("uri")]
-    web = next((url for url in urls if website(url)), "")
-    if web:
-        yield Login("Vaultwarden", title, user, url=web, uid=uid)
-
+    urls = [u.get("uri") for u in data.get("uris") or []]
     fields = {f.get("name"): f.get("value") for f in entry.get("fields") or []}
-    commands = [url for url in urls if url.lower().startswith("cmd://")]
-    item = login("Vaultwarden", title, user, commands, fields, data.get("password"))
-    if item and (item.sap or not web):
-        item.uid = uid
-        yield item
+    yield from login_targets("Vaultwarden", entry.get("name"), data.get("username"), urls, fields,
+                             data.get("password"), entry.get("id", ""))
 
 
 def synced_items(**env):
@@ -239,8 +293,13 @@ def synced_items(**env):
 
 def search(items, query):
     tokens = query.casefold().split()
-    return sorted((i for i in items if all(t in " ".join((i.title, i.user, i.source, i.target, i.sysname)).casefold()
-                                          for t in tokens)),
+
+    def matches(item):
+        text = " ".join((item.title, item.user, item.source, "Web" if item.url else "", item.display_target))
+        text = text.casefold()
+        return all(token in text for token in tokens)
+
+    return sorted((i for i in items if not tokens or matches(i)),
                   key=lambda i: (not i.title.casefold().startswith(query.casefold()), i.title.casefold()))
 
 
@@ -250,14 +309,14 @@ def launch(item, executable, use_password):
         if not path.is_absolute() or path.name.lower() != "sapshcut.exe" or not path.is_file():
             raise FileNotFoundError()
         sid, client = item.sap
-        if not item.user or (use_password and not item.password):
+        if not item.user or (use_password and not item.protected_password):
             raise ValueError()
         args = [str(path)]
         if item.maxgui:
             args.append("-maxgui")
         args.extend(["-system=" + sid, "-client=" + client, "-user=" + item.user])
         if use_password:
-            args.append("-pw=" + item.password)
+            args.append("-pw=" + item.reveal_password())
         if item.language:
             args.append("-l=" + item.language)
         # Match KeePass's -sysname="..." placement on the raw Windows command line.

@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from dataclasses import replace
 from unittest.mock import Mock, patch
 from pathlib import Path
 import launcher as ui
@@ -260,15 +261,104 @@ class Session(unittest.TestCase):
     def test_refresh_preserves_target_for_shared_id(self):
         self.save(False, True)
         w = self.w
-        for index in (0, 1):
+        for index in range(4):
             w.items = [Login("Vaultwarden", "Portal", "demo", "https://example.org", uid="both"),
-                       Login("Vaultwarden", "Portal", "demo", sap=("PRD", "100"), uid="both")]
+                       Login("Vaultwarden", "Portal", "demo", "https://example.org/other", uid="both"),
+                       Login("Vaultwarden", "Portal", "demo", sap=("PRD", "100"), uid="both"),
+                       Login("Vaultwarden", "Portal", "demo", sap=("PRD", "100"), sysname="ERP", uid="both")]
             w.refresh()
+            self.assertEqual(w.table.topLevelItemCount(), 4)
             w.table.setCurrentItem(w.table.topLevelItem(index))
-            for item in w.items:
-                item.title = "Renamed"
+            previous = w.table.currentItem().login
+            w.items = [replace(item, title="Renamed") for item in reversed(w.items)]
             w.refresh(preserve=True)
-            self.assertEqual(w.table.currentItem().login, w.items[index])
+            self.assertEqual(w.table.currentItem().login.target_key, previous.target_key)
+            self.assertEqual(w.table.currentItem().login.title, "Renamed")
+
+    def mock_clipboard(self):
+        factory = patch("launcher.QApplication.clipboard")
+        clipboard = factory.start().return_value
+        self.addCleanup(factory.stop)
+        self.addCleanup(self.w.clear_copied_password)
+        clipboard.ownsClipboard.return_value = True
+        clipboard.setMimeData.side_effect = lambda data: setattr(clipboard.mimeData, "return_value", data)
+        return clipboard
+
+    def test_copy_password_and_timeout(self):
+        w = self.w
+        clipboard = self.mock_clipboard()
+        self.assertFalse(w.copy_button.isEnabled())
+        self.assertEqual(w.copy_button.shortcut().toString(), "Ctrl+Shift+C")
+        w.items = [Login("Vaultwarden", "Portal", "demo", "https://example.org", password="Päss & $"),
+                   Login("KeePass", "SAP", "demo", sap=("EK1", "100"), password="secret2"),
+                   Login("KeePass", "Test", "demo")]
+        w.pages.setCurrentIndex(1)
+        w.refresh()
+        self.assertTrue(w.copy_button.isEnabled())
+        with patch("launcher.vault.launch") as launch:
+            w.copy_button.click()
+            launch.assert_not_called()
+        data = clipboard.mimeData()
+        self.assertEqual(data.text(), "Päss & $")
+        self.assertTrue(data.hasFormat(ui.PRIVATE_CLIPBOARD))
+        self.assertNotIn(data.text(), w.status.text())
+        self.assertTrue(w.clipboard_timer.isActive())
+        self.assertEqual(w.clipboard_timer.interval(), 30000)
+        w.table.setCurrentItem(w.table.topLevelItem(1))
+        w.copy_button.click()
+        self.assertEqual(clipboard.mimeData().text(), "secret2")
+        self.assertNotEqual(data.data(ui.PRIVATE_CLIPBOARD), clipboard.mimeData().data(ui.PRIVATE_CLIPBOARD))
+        w.clipboard_timer.timeout.emit()
+        clipboard.clear.assert_called_once()
+        self.assertFalse(w.clipboard_timer.isActive())
+        w.table.setCurrentItem(w.table.topLevelItem(2))
+        self.assertFalse(w.copy_button.isEnabled())
+        w.query.setText("missing")
+        self.assertFalse(w.copy_button.isEnabled())
+        w.copy_password()
+        self.assertEqual(clipboard.setMimeData.call_count, 2)
+
+    def test_clipboard_replaced_and_locked(self):
+        w = self.w
+        clipboard = self.mock_clipboard()
+        self.bitwarden.return_value.read.return_value = [Login("Vaultwarden", "Demo", "Test", password="secret")]
+        self.save(False, True)
+        w.copy_button.click()
+        clipboard.ownsClipboard.return_value = False
+        w.clipboard_timer.timeout.emit()
+        clipboard.clear.assert_not_called()
+        clipboard.ownsClipboard.return_value = True
+        w.copy_button.click()
+        clipboard.mimeData.return_value = ui.QMimeData()
+        w.clear_copied_password()
+        clipboard.clear.assert_not_called()
+        w.copy_button.click()
+        w.suspend()
+        clipboard.clear.assert_called_once()
+        self.assertFalse(w.copy_button.isEnabled())
+        w.resume()
+        self.finish()
+        w.copy_button.click()
+        self.assertEqual(clipboard.mimeData().text(), "secret")
+        w.lock()
+        self.assertEqual(clipboard.clear.call_count, 2)
+        self.assertFalse(w.clipboard_timer.isActive())
+        self.assertFalse(w.copy_button.isEnabled())
+
+    def test_copy_failed(self):
+        w = self.w
+        clipboard = self.mock_clipboard()
+        w.items = [Login("Vaultwarden", "Demo", "Test", password="secret")]
+        w.pages.setCurrentIndex(1)
+        w.refresh()
+        with patch("windows_user.transform", side_effect=OSError()):
+            w.copy_button.click()
+        clipboard.setMimeData.assert_not_called()
+        self.assertIn("entschlüsselt", w.status.text())
+        clipboard.ownsClipboard.return_value = False
+        w.copy_button.click()
+        self.assertIn("nicht kopiert", w.status.text())
+        self.assertFalse(w.clipboard_timer.isActive())
 
     def test_refresh(self):
         self.save(True, True)

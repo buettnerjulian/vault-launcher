@@ -57,7 +57,13 @@ Bei Fehlern zeigt die App einen Hinweis und behält die letzten Einträge der be
 
 Für Buchstaben, Ziffern, Leertaste und Navigationstasten mindestens Strg, Alt oder die Windows-Taste verwenden. Umschalt ist zusätzlich möglich. Funktionstasten außer F12 sind auch einzeln erlaubt. Wenn Windows die neue Kombination ablehnt, bleibt der bisherige Shortcut aktiv. Das Tray-Symbol zeigt den aktuellen Status.
 
-Mehrere Wörter kombinieren, etwa **prd 100**. Durchsucht werden Titel, Benutzername, Domain, Quelle, SAP-System und Mandant. Die ersten 100 Treffer erscheinen. Mit ↑ und ↓ auswählen, mit Enter oder Doppelklick öffnen. Esc oder das Schließen des Fensters blendet die Anwendung aus. **Beenden** beendet sie.
+Mehrere Wörter kombinieren, etwa **prd 100**. Durchsucht werden Titel, Benutzername, Quelle und das angezeigte Ziel einschließlich Webpfad oder SAP-Systemname. Die ersten 100 Treffer erscheinen. Mit ↑ und ↓ auswählen, mit Enter oder Doppelklick öffnen. Esc oder das Schließen des Fensters blendet die Anwendung aus. **Beenden** beendet sie.
+
+### Passwort kopieren
+
+Eine Zeile auswählen und **Passwort kopieren** oder **Strg + Umschalt + C** drücken. Das funktioniert in der Suche für KeePass und Vaultwarden, auch bei deaktivierter SAP-Passwortübergabe. Alle Ziele desselben Eintrags verwenden dasselbe Passwort. Fehlt es, bleibt die Schaltfläche deaktiviert.
+
+Nach 30 Sekunden, beim Sperren oder beim Beenden entfernt die Anwendung ihre Kopie aus der Zwischenablage. Zwischenzeitlich kopierte Inhalte bleiben erhalten. Die App kennzeichnet das Passwort für den [Ausschluss aus Windows-Verlauf und Cloud-Zwischenablage](https://learn.microsoft.com/en-us/windows/win32/dataxchg/clipboard-formats#cloud-clipboard-and-clipboard-history-formats). Andere Programme und Zwischenablage-Manager können die Kopie währenddessen lesen.
 
 ## SAP und Webseiten
 
@@ -69,25 +75,33 @@ Auch die Kurzform ohne Pfad und Dateiendung funktioniert. Optional öffnet `-max
 
     cmd://sapshcut -maxgui -system=Q40 -client=100 -user={USERNAME} -pw={PASSWORD} -l=DE -sysname=Beispiel Büro: Q40 (S/4HANA Entwicklung)
 
-Der optionale Systemname hinter `-sysname=` darf Leerzeichen enthalten. Er ist durchsuchbar und wird als einzelnes Argument in der Form `-sysname="Beispiel Büro: Q40 (S/4HANA Entwicklung)"` übergeben. In der Vorlage sind die Anführungszeichen optional.
+Nach `-sysname` kann ein Gleichheitszeichen oder ein Leerzeichen stehen. Auch diese Schreibweise funktioniert.
+
+    cmd://sapshcut -maxgui -system=EK1 -client=100 -user={USERNAME} -pw={PASSWORD} -l=DE -sysname Beispiel: EK1 (Dev. ERP)
+
+Der optionale Systemname darf Leerzeichen und Bindestriche enthalten. Er ist durchsuchbar und wird als einzelnes Argument in der Form `-sysname="Beispiel: EK1 (Dev. ERP)"` übergeben. In der Vorlage sind die Anführungszeichen optional. Als `%20` kodierte Leerzeichen erkennt die Anwendung ebenfalls.
 
 Nach dem Start zeigt das Tray-Menü bis zu 20 Sekunden lang den Prozessstatus von SAP Shortcut und bei rechtzeitiger Beendigung den Exitcode. Exitcode 0 bestätigt allein noch keine erfolgreiche Anmeldung am SAP-System. Bei Problemen auch prüfen, ob KeePass und Vault Launcher dieselbe Installation von `sapshcut.exe` nutzen.
 
-KeePass-Einträge mit leerem URL-Feld oder ausschließlich Leerzeichen werden auch bei vorhandenen SAP-Zusatzfeldern ausgeblendet. Ein SAP-Befehl im URL-Feld genügt. Für Vaultwarden bleibt die Anzeige unverändert.
+KeePass verwendet das URL-Feld und zusätzliche URL-Felder wie `URL 2`, `URL_3` oder `KP2A_URL_1`. Einträge mit leerem Haupt-URL-Feld oder ausschließlich Leerzeichen darin bleiben ausgeblendet. Vaultwarden verwendet die URI-Liste des Logins.
 
 Fehlt der lokale Programmpfad, fragt die App beim ersten SAP-Start nach der installierten `sapshcut.exe` und speichert die Auswahl. Alternativ zwei benutzerdefinierte Textfelder SAP_SYSTEM und SAP_CLIENT für die Zuordnung anlegen. Die System-ID besteht aus drei Buchstaben oder Ziffern, der Mandant aus drei Ziffern. Benutzer und Passwort kommen aus den Standardfeldern. Andere Befehlsoptionen werden nicht unterstützt. KeePass-Feldreferenzen werden nicht aufgelöst.
 
 **SAP-Passwort übergeben** ist standardmäßig aus. Aktivieren, wenn die Firma es erlaubt und SAP GUI die Übergabe unterstützt. Das Passwort kann dabei für berechtigte Prozesse sichtbar sein und bei aktivierter [Windows-Prozessprotokollierung](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-auditsettings) im Klartext protokolliert werden.
 
-Bei einem Vaultwarden-Login mit Webadresse und gültigem SAP-Ziel erscheinen zwei Treffer. Der erste zeigt die Domain und öffnet die erste gültige HTTP(S)-Adresse im Standardbrowser. Der zweite zeigt beispielsweise **SAP GUI · PRD / 100** und startet SAP GUI. Die Suche nach `gui` findet gezielt den SAP-Treffer. Beide Treffer verwenden denselben Tresoreintrag. Ein ungültiger SAP-Befehl lässt die Webadresse weiterhin nutzbar.
+Jede unterschiedliche HTTP(S)-Adresse und jedes gültige SAP-Ziel erhält eine eigene Zeile. Zwei Webadressen und ein SAP-Befehl ergeben also drei Treffer. Webadressen erscheinen zuerst. Mit `web` oder `gui` lässt sich die Suche eingrenzen. Ein ungültiger SAP-Befehl blockiert keine weiteren Ziele.
 
-Autofill übernimmt ggf. die Browser-Erweiterung. Einträge ohne Ziel sind nur suchbar. Papierkorb und Vaultwarden-Einträge mit erneuter Passwortabfrage werden ausgelassen.
+Die Zielspalte zeigt bei Webadressen den Pfad. Unterscheiden sich Adressen nur durch Parameter oder Fragmente, werden sie in der Reihenfolge des Eintrags nummeriert. Beim Öffnen erhält der Browser die vollständige Adresse. Die SAP-Zeile zeigt System und Mandant, beispielsweise **SAP GUI · PRD / 100**, und gegebenenfalls Systemname, Sprache und Fensteroption.
+
+Autofill übernimmt ggf. die Browser-Erweiterung. Bei Treffern ohne startbares Ziel lässt sich das Passwort ebenfalls kopieren. Papierkorb und Vaultwarden-Einträge mit erneuter Passwortabfrage werden ausgelassen.
 
 ## Datenschutz und Tests
 
-Die Einstellungen enthalten lokale Pfade, Serveradresse, E-Mail und Checkboxen unter HKCU\Software\Tresorsuche\Launcher. Die gespeicherten Masterpasswörter liegen dort unter protected mit Windows-DPAPI für das Benutzerkonto verschlüsselt. Programme, die unter demselben Konto laufen, können diese Daten grundsätzlich entschlüsseln. Die automatische Entsperrung setzt deshalb ein vertrauenswürdiges Windows-Konto voraus. Den Autostart verwaltet die App unter HKCU\Software\Microsoft\Windows\CurrentVersion\Run im Wert Tresorsuche. Beim Laden verarbeitet es entschlüsselte Tresordaten im Arbeitsspeicher. In der Trefferliste bleiben nur für SAP Passwörter im Speicher. Esc blendet nur aus. Eine sichere Speicherlöschung ist nicht garantiert. Die mitgelieferte CLI nutzt pro Konto ein separates Profil in %LOCALAPPDATA%\Tresorsuche\Profile. Beim Löschen des Programmordners bleiben Einstellungen und Profildaten erhalten. Die App sperrt keine anderen Anwendungen.
+Die Einstellungen enthalten lokale Pfade, Serveradresse, E-Mail und Checkboxen unter HKCU\Software\Tresorsuche\Launcher. Die gespeicherten Masterpasswörter liegen dort unter protected mit Windows-DPAPI für das Benutzerkonto verschlüsselt. Programme, die unter demselben Konto laufen, können diese Daten grundsätzlich entschlüsseln. Die automatische Entsperrung setzt deshalb ein vertrauenswürdiges Windows-Konto voraus. Den Autostart verwaltet die App unter HKCU\Software\Microsoft\Windows\CurrentVersion\Run im Wert Tresorsuche.
 
-Tests im Projektordner mit `.\.venv\Scripts\python.exe -m unittest -v` ausführen. Sie verwenden eine temporäre KDBX-Datei und simulieren CLI, Browser und SAP-Start.
+Beim Laden verarbeitet die App entschlüsselte Tresordaten im Arbeitsspeicher. Die Trefferliste hält Eintragspasswörter mit Windows-DPAPI verschlüsselt. Zum Kopieren oder zur aktivierten SAP-Passwortübergabe entschlüsselt die App das ausgewählte Passwort. Esc blendet nur aus. Eine sichere Speicherlöschung ist nicht garantiert. Die mitgelieferte CLI nutzt pro Konto ein separates Profil in %LOCALAPPDATA%\Tresorsuche\Profile. Beim Löschen des Programmordners bleiben Einstellungen und Profildaten erhalten. Die App sperrt keine anderen Anwendungen.
+
+Tests im Projektordner mit `.\.venv\Scripts\python.exe -m unittest -v` ausführen. Sie verwenden eine temporäre KDBX-Datei und simulieren CLI, Browser, Zwischenablage und SAP-Start.
 
 
 ## Für Entwickler

@@ -39,7 +39,7 @@ class Test(unittest.TestCase):
         name = "Beispiel Büro: Q40 (S/4HANA Entwicklung)"
         cmd = "cmd://sapshcut -maxgui -system=Q40 -client=100 -user={USERNAME} -pw={PASSWORD} -l=DE"
         plain = cmd + " -sysname=" + name
-        for uri in (plain, cmd + f' -sysname="{name}"', f'"{plain}"'):
+        for uri in (plain, cmd + f' -sysname="{name}"', f'"{plain}"', cmd + f' -sysname "{name}"'):
             self.assertEqual(vault.login("KeePass", "", "", [uri], {}, "").sysname, name)
             entry = dict(login=dict(username="demo", password="dummy", uris=[dict(uri=uri)]))
             item, = vault.vaultwarden_targets(entry)
@@ -55,8 +55,44 @@ class Test(unittest.TestCase):
                 vault.launch(item, str(exe), False)
                 self.assertNotIn("-pw=", start.call_args.args[0])
                 self.assertTrue(start.call_args.args[0].endswith(f' -sysname="{name}"'))
-        for value in ("", '""', '"Bad', "Test -sysname=Demo", "Demo -command=foo", "Demo & calc"):
-            self.assertIsNone(vault.login("KeePass", "", "", [cmd + " -sysname=" + value], {}, ""))
+        for separator in ("=", " "):
+            for value in ("", '""', '"Bad', "Test -sysname=Demo", "Demo -command=foo", "Demo & calc"):
+                uri = cmd + " -sysname" + separator + value
+                self.assertIsNone(vault.login("KeePass", "", "", [uri], {}, ""))
+
+    def test_vaultwarden_sysname_without_equals(self):
+        uri = ("cmd://sapshcut -maxgui -system=EK1 -client=100 -user={USERNAME} -pw={PASSWORD} "
+               "-l=DE -sysname Keller: EK1 (Dev. ERP)")
+        entry = dict(login=dict(username="demo", password="dummy", uris=[dict(uri=uri)]))
+        with patch("vault.bw", side_effect=["", json.dumps([entry])]):
+            item, = vault.synced_items()
+        self.assertEqual(item.target, "SAP GUI · EK1 / 100")
+        self.assertEqual(item.sysname, "Keller: EK1 (Dev. ERP)")
+        self.assertEqual(vault.search([item], "gui keller erp"), [item])
+        with tempfile.TemporaryDirectory() as folder, patch("vault.subprocess.Popen") as start:
+            exe = Path(folder) / "sapshcut.exe"
+            exe.touch()
+            vault.launch(item, str(exe), False)
+            self.assertEqual(start.call_args.args[0], subprocess.list2cmdline([str(exe)]) +
+                             ' -maxgui -system=EK1 -client=100 -user=demo -l=DE -sysname="Keller: EK1 (Dev. ERP)"')
+
+    def test_sap_uri_variants(self):
+        uri = CMD + " -sysname=Demo - Entwicklung -l=DE"
+        invalid = CMD.replace("PRD", "ABCD") + " -maxgui"
+        for urls in ([uri], [uri.replace(" ", "%20")], [CMD + " -command=foo", uri], [invalid, uri]):
+            with self.subTest(urls=urls):
+                entry = dict(login=dict(uris=[dict(uri=url) for url in urls]))
+                item, = vault.vaultwarden_targets(entry)
+                self.assertEqual(item.sap, ("PRD", "100"))
+                self.assertEqual(item.sysname, "Demo - Entwicklung")
+                self.assertEqual(item.language, "DE")
+                self.assertFalse(item.maxgui)
+
+    def test_sap_custom_fields(self):
+        fields = {"SAP_SYSTEM": "prd", "SAP_CLIENT": "001"}
+        self.assertEqual(vault.login("Vaultwarden", "", "", [], fields, "").sap, ("PRD", "001"))
+        self.assertIsNone(vault.login("Vaultwarden", "", "", [CMD + "%20-command=foo"], fields, ""))
+        self.assertIsNone(vault.login("Vaultwarden", "", "", [], {"SAP_SYSTEM": "PRD"}, ""))
 
     def test_web_and_sap(self):
         web = "https://portal.example.org/login"
@@ -66,14 +102,54 @@ class Test(unittest.TestCase):
             with patch("vault.bw", side_effect=["", json.dumps([entry])]):
                 browser, sap = vault.synced_items()
             self.assertEqual(browser.target, "portal.example.org")
-            self.assertEqual(browser.password, "")
+            self.assertEqual(browser.reveal_password(), "dummy")
             self.assertEqual(sap.target, "SAP GUI · PRD / 100")
-            self.assertEqual(sap.password, "dummy")
+            self.assertEqual(sap.reveal_password(), "dummy")
+            self.assertEqual(browser.protected_password, sap.protected_password)
             self.assertEqual(sap.url, "")
             self.assertEqual(vault.search([browser, sap], "portal gui"), [sap])
             with patch("os.startfile") as start:
                 vault.launch(browser, "", True)
                 start.assert_called_once_with(web)
+
+    def test_multiple_targets_per_login(self):
+        first = "https://portal.example.org/login"
+        second = "https://portal.example.org/admin?private=hidden#fragment"
+        other = CMD.replace("PRD", "EK1") + " -sysname Keller: EK1 (Dev. ERP)"
+        urls = [CMD, first, "cmd://calc.exe", other, second, first, CMD, CMD + " -command=foo"]
+        entry = dict(id="shared", name="Portal", login=dict(
+            username="demo", password="dummy-pw", uris=[dict(uri=url) for url in urls]))
+        with patch("vault.bw", side_effect=["", json.dumps([entry])]):
+            items = vault.synced_items()
+        self.assertEqual([i.url for i in items], [first, second, "", ""])
+        self.assertEqual([i.sap for i in items], [(), (), ("PRD", "100"), ("EK1", "100")])
+        self.assertEqual(vault.search(items, "portal web"), items[:2])
+        self.assertEqual(vault.search(items, "admin"), [items[1]])
+        self.assertEqual(vault.search(items, "keller"), [items[3]])
+        self.assertEqual(vault.search(items, "dummy-pw"), [])
+        self.assertEqual(vault.search(items, "hidden"), [])
+        self.assertEqual(items[1].display_target, "https://portal.example.org/admin")
+        for item in items:
+            self.assertEqual(item.uid, "shared")
+            self.assertEqual(item.reveal_password(), "dummy-pw")
+            self.assertNotIn("dummy-pw", repr(vars(item)))
+        with patch("os.startfile") as start:
+            vault.launch(items[1], "", False)
+            start.assert_called_once_with(second)
+
+    def test_same_sap_system_different_shortcuts(self):
+        entry = dict(login=dict(uris=[dict(uri=uri) for uri in (
+            CMD, CMD + " -l=DE", CMD + " -sysname ERP", CMD + ' -sysname="ERP"')]))
+        items = list(vault.vaultwarden_targets(entry))
+        self.assertEqual([i.display_target for i in items],
+                         ["SAP GUI · PRD / 100", "SAP GUI · PRD / 100 · DE", "SAP GUI · PRD / 100 · ERP"])
+
+    def test_distinct_web_parameters(self):
+        address = "https://portal.example.org/login"
+        urls = [address + "?id=one", address + "?id=two", address + "?id=one"]
+        items = list(vault.login_targets("Vaultwarden", "Portal", "", urls, {}, ""))
+        self.assertEqual([i.url for i in items], urls[:2])
+        self.assertEqual([i.display_target for i in items], ["1 · " + address, "2 · " + address])
 
     def test_invalid_command_keeps_web_target(self):
         for command in ("cmd://calc.exe", CMD + " -command=foo"):
@@ -115,6 +191,10 @@ class Test(unittest.TestCase):
             db = create_database(str(name), password="demo")
             group = db.add_group(db.root_group, "SAP")
             db.add_entry(group, "Produktion", "demo", "fake&% z", url=CMD)
+            portal = db.add_entry(group, "Portal", "demo", "web-secret", url="https://example.org")
+            portal.set_custom_property("URL 2", "https://example.org/other")
+            portal.set_custom_property("KP2A_URL_1", CMD)
+            portal.set_custom_property("Kommentar", "https://ignored.example.org")
             db.add_entry(group, "Leer", "demo", "fake")
             blank = db.add_entry(group, "Leerzeichen", "demo", "fake", url="   ")
             blank.set_custom_property("SAP_SYSTEM", "Q40")
@@ -123,8 +203,11 @@ class Test(unittest.TestCase):
             db.trash_entry(trash)
             db.save()
             items = vault.keepass(str(name), "", "demo")
-            self.assertEqual(len(items), 1)
-            item = vault.search(items, "100 prd DEMO")[0]
+            self.assertEqual(len(items), 4)
+            targets = vault.search(items, "Portal")
+            self.assertEqual([i.target for i in targets], ["example.org", "example.org", "SAP GUI · PRD / 100"])
+            self.assertTrue(all(i.reveal_password() == "web-secret" for i in targets))
+            item, = vault.search(items, "Produktion 100 prd DEMO")
             exe = Path(folder) / "sapshcut.exe"
             exe.touch()
             with patch("vault.subprocess.Popen") as start:
@@ -155,7 +238,8 @@ class Test(unittest.TestCase):
             self.assertIn("123456", cli.call_args_list[2].args)
             self.assertNotIn("LAUNCHER_MASTER", cli.call_args.kwargs)
         self.assertEqual(len(items), 1)
-        self.assertEqual(items[0].password, "")
+        self.assertEqual(items[0].reveal_password(), "dummy")
+        self.assertNotIn("dummy", repr(vars(items[0])))
         with patch("os.startfile") as start:
             vault.launch(items[0], "", False)
             start.assert_called_once_with(url)
